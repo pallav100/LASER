@@ -2,7 +2,7 @@
 
 **L**ab for **A**lignment & **S**pecialization via **E**xperimental **R**einforcement learning
 
-LASER is a research repo for studying how to align language models efficiently with reinforcement learning. It holds small, reproducible post-training experiments (fine-tuning, RL with verifiable rewards, benchmarking) that run on modest hardware, such as a free Colab T4 or a laptop.
+LASER is a research repo for studying how to align language models efficiently with reinforcement learning. It holds small, reproducible post-training experiments (fine-tuning, RL with verifiable rewards, benchmarking) that run on modest hardware, such as a T4, A100 or an M2-powered laptop.
 
 Each experiment is self-contained: its models, data, training scripts, results and benchmarks are tracked together, so runs are easy to compare and repeat.
 
