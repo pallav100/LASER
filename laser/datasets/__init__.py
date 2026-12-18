@@ -20,6 +20,17 @@ def fetch_rows(spec: DatasetSpec) -> list[dict]:
     return rows
 
 
+def build_eval_records(dataset) -> list[dict]:
+    """One DatasetSpec, or a list of them (records of a list are tagged meta['benchmark'] with the spec's name)."""
+    if not isinstance(dataset, (list, tuple)):
+        return build_records(dataset)
+    out = []
+    for spec in dataset:
+        for r in build_records(spec):
+            out.append({**r, "meta": {**(r.get("meta") or {}), "benchmark": spec.name}})
+    return out
+
+
 def build_records(spec: DatasetSpec) -> list[dict]:
     fmt = FORMATTERS.get(spec.format)
     records = [r for r in (fmt(row) for row in fetch_rows(spec)) if r is not None]

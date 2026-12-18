@@ -28,13 +28,20 @@ def free_gpu():
         torch.cuda.empty_cache()
 
 
+def vllm_dtype() -> str:
+    """The dtype name vLLM should use on this GPU (same rule as get_dtype('auto'))."""
+    return "bfloat16" if get_dtype("auto", get_device()) == torch.bfloat16 else "half"
+
+
 def get_device() -> str:
     return "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 def get_dtype(name: str, device: str):
-    if name == "auto":      # every experiment runs on a T4, which has no bfloat16: half precision on cuda
-        return torch.float16 if device == "cuda" else torch.bfloat16 if device == "mps" else torch.float32
+    if name == "auto":      # bfloat16 where the GPU has it (Ampere, e.g. A100: no overflow, no loss scaler); a T4 has none: half precision
+        if device == "cuda":
+            return torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
+        return torch.bfloat16 if device == "mps" else torch.float32
     return getattr(torch, name)
 
 
