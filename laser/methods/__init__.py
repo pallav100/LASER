@@ -20,4 +20,5 @@ class StageContext:
     overrides: dict = None             # Stage.overrides: functions replacing the parts the method lists as `overridable`
 
 
-from . import dpo, grpo, lora_sft  # noqa: E402,F401  (register the built-in methods)
+from . import dpo, grpo, lora_sft  # noqa: E402,F401
+from . import grpo_lambda, grpo_lp  # noqa: E402,F401  (register the built-in methods)
