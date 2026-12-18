@@ -107,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
                 if name not in {p.parent.name for p in (ROOT / "experiments").glob("*/experiment.py")}:
                     return self._send(400, {"error": f"unknown experiment {name}"})
                 from experiment_engine import colab
-                return self._send(200, colab.start(name, bool(body.get("smoke"))))
+                return self._send(200, colab.start(name, bool(body.get("smoke")), local_code=bool(body.get("local_code"))))
             if self.path == "/api/resume":    # continue a failed Colab run
                 from experiment_engine import colab
                 return self._send(200, colab.resume(body["run_id"]))

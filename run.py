@@ -38,6 +38,7 @@ experiment = Experiment(
     name="{name}",
     description="{description}",
     base_model="{model}",
+    hf_repo="",                    # "owner/name": every trained checkpoint and evaluation is saved there (needs HF_TOKEN); "" keeps results local
     stages=[
 {stages}
     ],
@@ -87,6 +88,8 @@ def main():
     k.add_argument("--smoke", action="store_true")
     k.add_argument("--resume", metavar="RUN_ID", help="continue a failed run: reconnect, keep what is valid, refresh the code, go on")
     k.add_argument("--notebook-only", action="store_true", help="just write notebooks/<exp>_<run>.ipynb to run by hand")
+    k.add_argument("--local-code", action="store_true", help="run the code on this machine (laser/ + the experiment) instead of the pushed GitHub code: uploaded to the runtime as two zips. "
+                                                             "With --notebook-only the zips are written next to the notebook, to upload by hand")
     sub.add_parser("import-benchmarks", help="show the original run (benchmarks/*.json) as a run of ifeval_lora_grpo")
     u = sub.add_parser("ui")
     u.add_argument("--port", type=int, default=8000)
@@ -102,9 +105,9 @@ def main():
         from experiment_engine import colab
         st = args.stages.split(",") if args.stages else None
         if args.notebook_only:
-            return print("notebook:", colab.write_notebook(args.name, args.smoke, args.set, args.run_id, st))
+            return print("notebook:", colab.write_notebook(args.name, args.smoke, args.set, args.run_id, st, args.local_code))
         import time
-        job = colab.resume(args.resume) if args.resume else colab.start(args.name, args.smoke, args.set, args.run_id, st)
+        job = colab.resume(args.resume) if args.resume else colab.start(args.name, args.smoke, args.set, args.run_id, st, local_code=args.local_code)
         print("approve the connection in the Colab tab that opens, and pick a GPU runtime")
         last = None
         while job["state"] not in ("succeeded", "failed"):

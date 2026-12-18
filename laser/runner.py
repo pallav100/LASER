@@ -10,13 +10,16 @@ A finished stage or evaluation is skipped when you re-run with the same --run_id
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
+import os
 import sys
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
 from . import datasets, evals, methods, rewards  # noqa: F401  (register the built-ins)
+from . import hub
 from .inference import generate
 from .models import free_gpu, log, resolve_model
 from .paths import EXPERIMENTS_DIR, RUNS_DIR
@@ -33,7 +36,7 @@ def load_experiment(name: str) -> Experiment:
     path = EXPERIMENTS_DIR / name / "experiment.py"
     if not path.exists():
         raise SystemExit(f"no experiment '{name}'. Found: {list_experiments()}")
-    spec = importlib.util.spec_from_file_location(f"experiments.{name}", path)
+    spec = importlib.util.spec_from_file_location(f"experiments.{name}", path, submodule_search_locations=[str(path.parent)])   # a package: the experiment may import its own helper modules
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
@@ -57,7 +60,9 @@ def apply_overrides(exp: Experiment, overrides: list[str], smoke: bool):
                 if ds:
                     ds.limit = min(ds.limit or 10**9, 16)
     if smoke:
-        exp.eval.dataset.limit = min(exp.eval.dataset.limit or 10**9, 4)
+        for spec in exp.eval.specs():
+            spec.limit = min(spec.limit or 10**9, 4)
+            spec.max_new_tokens = min(spec.max_new_tokens, 32) if spec.max_new_tokens else None
         exp.eval.max_new_tokens = min(exp.eval.max_new_tokens, 32)
     for item in overrides:
         key, value = item.split("=", 1)
@@ -77,6 +82,12 @@ def _config_dict(exp, overrides, smoke):
     return json.loads(json.dumps(d, default=ref_name))
 
 
+def _metric(fn, records, responses, ctx):
+    """A metric is fn(records, responses). If it also names a `ctx` parameter it gets what generation knew: label, n_tokens (per response),
+    max_new_tokens (the cap of each response's benchmark) and summary (metrics of the evaluations already done, e.g. the base model's)."""
+    return fn(records, responses, ctx) if "ctx" in inspect.signature(fn).parameters else fn(records, responses)
+
+
 def _evaluate(exp, label, model_path, run_dir, records, summary, extra=(), exclude=()):
     """extra: metrics added for this evaluation only (on top of EvalSpec.metrics); exclude: metric names dropped from it."""
     out = run_dir / "benchmarks" / label
@@ -87,14 +98,23 @@ def _evaluate(exp, label, model_path, run_dir, records, summary, extra=(), exclu
         return
     out.mkdir(parents=True, exist_ok=True)
     e = exp.eval
-    responses = generate(model_path, [r["prompt"] for r in records], "auto", e.max_new_tokens, e.max_model_len)
+    specs = {s.name: s for s in e.specs()}      # a benchmark may have its own cap (e.g. AIME needs a long one): generate each cap group separately
+    owner = [specs.get((r.get("meta") or {}).get("benchmark")) for r in records]
+    caps = [(getattr(sp, "max_new_tokens", None) or e.max_new_tokens, getattr(sp, "max_model_len", None) or e.max_model_len) for sp in owner]
+    responses, ntokens = [None] * len(records), [0] * len(records)
+    for cap in sorted(set(caps)):
+        idx = [i for i, c in enumerate(caps) if c == cap]
+        texts, counts = generate(model_path, [records[i]["prompt"] for i in idx], "auto", cap[0], cap[1], sampling=e.sampling, return_tokens=True)
+        for i, t, n in zip(idx, texts, counts):
+            responses[i], ntokens[i] = t, n
     with (out / "responses.jsonl").open("w", encoding="utf-8") as f:
-        for r, resp in zip(records, responses):
-            f.write(json.dumps({**r, "response": resp}, ensure_ascii=False, default=str) + "\n")
+        for r, resp, n in zip(records, responses, ntokens):
+            f.write(json.dumps({**r, "response": resp, "n_tokens": n}, ensure_ascii=False, default=str) + "\n")
     res = EVALUATORS.get(e.evaluator)(records, responses, **e.params)
     res = res if isinstance(res, EvalResult) else EvalResult(metrics=dict(res))
+    ctx = {"label": label, "n_tokens": ntokens, "max_new_tokens": [c[0] for c in caps], "summary": summary}
     for metric in [*e.metrics, *extra]:          # EvalSpec.metrics for every evaluation, plus this stage's own
-        res.metrics.update(METRICS.get(metric)(records, responses))
+        res.metrics.update(_metric(METRICS.get(metric), records, responses, ctx))
     res.metrics = {k: v for k, v in res.metrics.items() if k not in exclude}
     mfile.write_text(json.dumps({"label": label, "model": str(model_path), "metrics": res.metrics,
                                  "details": res.details, "per_record_pass": res.per_record_pass}, indent=2))
@@ -132,9 +152,19 @@ def select_phases(exp: Experiment, stages):
     return (lambda n: not sel or n in sel or f"train:{n}" in sel), (lambda n: not sel or n in sel or f"eval:{n}" in sel)
 
 
+def _save_eval(exp, run_dir, label, path, smoke):
+    """Evaluation results of `label` (base or a stage) to the experiment's Hugging Face repo."""
+    if not exp.hf_repo or smoke or not (run_dir / "benchmarks" / label / "metrics.json").exists():
+        return
+    hub.push(exp.hf_repo, run_dir / "benchmarks" / label, path or f"{label}/eval", marker=run_dir / "benchmarks" / label / ".saved_to_hf")
+    hub.push(exp.hf_repo, run_dir / "benchmark_summary.json", "benchmark_summary.json")
+
+
 def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stages=None, skip_eval=False) -> Path:
     overrides = list(overrides)
     apply_overrides(exp, overrides, smoke)
+    if exp.hf_repo:
+        os.environ.setdefault("HF_REPO", exp.hf_repo)      # read by hooks, e.g. the pre-filter's cache
     run_id = run_id or datetime.now().strftime("%Y%m%dT%H%M%S") + ("_smoke" if smoke else "")
     run_dir = RUNS_DIR / exp.name / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -143,12 +173,16 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
     summary = json.loads(sfile.read_text()) if sfile.exists() else {}
     log(f"run {exp.name}/{run_id}")
     train, evaluate = select_phases(exp, stages)
+    save = bool(exp.hf_repo) and not smoke
+    if save:
+        hub.prepare(exp.hf_repo)      # a missing token or an unwritable repo stops the run now, not after hours of training
 
     base = resolve_model(exp.base_model)
-    eval_records = None if skip_eval else datasets.build_records(exp.eval.dataset)
+    eval_records = None if skip_eval else datasets.build_eval_records(exp.eval.dataset)
     if eval_records is not None and exp.eval.before_training and evaluate("base"):
         _evaluate(exp, "base", base, run_dir, eval_records, summary)
         sfile.write_text(json.dumps(summary, indent=2))
+        _save_eval(exp, run_dir, "base", exp.eval.base_path, smoke)
 
     checkpoints, previous = {"base": base}, "base"
     for st in exp.stages:
@@ -188,11 +222,16 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
                 done.write_text(json.dumps(result, indent=2, default=str))
                 if st.after:
                     st.after({**info, "checkpoint": str(ckpt), "result": result})
+            if save and ckpt.exists():
+                path = st.checkpoint_path or f"{st.name}/checkpoint"
+                hub.push(exp.hf_repo, ckpt, path, marker=ckpt.parent / ".saved_to_hf")
+                hub.push(exp.hf_repo, ckpt.parent / "result.json", f"{path}/train_result.json")
             if st.push_to and not (ckpt.parent / "pushed.json").exists():
                 push_checkpoint(ckpt, st.push_to)
                 (ckpt.parent / "pushed.json").write_text(json.dumps({"repo": st.push_to}))
         if eval_records is not None and st.eval and evaluate(st.name):
             _evaluate(exp, st.name, ckpt, run_dir, eval_records, summary, st.metrics, st.exclude_metrics)
             sfile.write_text(json.dumps(summary, indent=2))
+            _save_eval(exp, run_dir, st.name, st.eval_path, smoke)
     log(f"done: {run_dir}")
     return run_dir
