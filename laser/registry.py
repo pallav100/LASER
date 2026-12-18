@@ -38,7 +38,7 @@ class Registry:
 METHODS = Registry("method")          # fn(ctx: StageContext) -> dict ; meta: defaults, smoke, needs, description
 REWARDS = Registry("reward")          # fn(record, response, **params) -> float
 EVALUATORS = Registry("evaluator")    # fn(records, responses, **params) -> EvalResult | dict
-METRICS = Registry("metric")          # fn(records, responses) -> dict[str, float]   (extra metrics added to an evaluation)
+METRICS = Registry("metric")          # fn(records, responses[, ctx]) -> dict[str, float]   (extra metrics added to an evaluation; ctx: see runner._metric)
 FORMATTERS = Registry("formatter")    # fn(raw_row) -> record dict | None
 
 register_method = METHODS.register

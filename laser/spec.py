@@ -28,6 +28,8 @@ class DatasetSpec:
     format: Ref = "identity"          # raw row -> standard record; a built-in name or your own function (None drops the row)
     clean: Optional[Callable] = None  # your data cleanup: list[record] -> list[record] (filter, dedupe, fix, ...)
     limit: Optional[int] = None
+    max_new_tokens: Optional[int] = None   # evaluation only: this benchmark's own response cap (default: EvalSpec.max_new_tokens)
+    max_model_len: Optional[int] = None    # evaluation only: this benchmark's own context length (default: EvalSpec.max_model_len)
 
     def __post_init__(self):
         if not HF_ID.match(self.repo_id):
@@ -48,6 +50,8 @@ class Stage:
     before: Optional[Callable] = None   # before(info): runs before training. info: stage, run_dir, start_model, params, records
     after: Optional[Callable] = None    # after(info): runs once the checkpoint is saved (log, copy, extra files). info adds checkpoint, result
     overrides: dict = field(default_factory=dict)    # replace parts of a built-in method, e.g. {"advantages": fn} for grpo
+    checkpoint_path: Optional[str] = None   # folder in Experiment.hf_repo for the trained model (default "<stage>/checkpoint")
+    eval_path: Optional[str] = None         # folder in Experiment.hf_repo for this stage's evaluation results (default "<stage>/eval")
     eval: bool = True                 # evaluate this stage's checkpoint? False skips it (e.g. an intermediate stage)
     metrics: list = field(default_factory=list)      # extra metrics measured only for THIS stage (names or functions)
     exclude_metrics: list = field(default_factory=list)   # metric names to leave out of this stage's results (they make no sense here)
@@ -61,14 +65,19 @@ class Stage:
 @dataclass
 class EvalSpec:
     """Evaluation is fixed framework code: the same generation (greedy, vLLM on GPU) and a built-in evaluator."""
-    dataset: DatasetSpec
+    dataset: Union[DatasetSpec, list]    # one DatasetSpec, or a list: records are then tagged meta["benchmark"] = spec.name and scored per benchmark
     evaluator: str = "reward_mean"    # a built-in: "ifeval" | "reward_mean"
     params: dict = field(default_factory=dict)       # e.g. reward="math_exact" for reward_mean
     max_new_tokens: int = 1024
     max_model_len: int = 4096
-    metrics: list = field(default_factory=list)      # extra metrics for EVERY evaluation, base included: names or functions fn(records, responses) -> dict
+    metrics: list = field(default_factory=list)      # extra metrics for EVERY evaluation, base included: names or functions fn(records, responses[, ctx]) -> dict
     after: Optional[Callable] = None  # after(info): runs after each evaluation. info: label, metrics, run_dir
     before_training: bool = True      # also evaluate the base model, so results have a baseline
+    sampling: Optional[dict] = None   # None = greedy (default). Else {"temperature":.., "top_p":.., "top_k":..} for sampled decoding
+    base_path: Optional[str] = None   # folder in Experiment.hf_repo for the base model's evaluation (default "base/eval")
+
+    def specs(self) -> list:
+        return list(self.dataset) if isinstance(self.dataset, (list, tuple)) else [self.dataset]
 
 
 @dataclass
@@ -81,11 +90,16 @@ class Experiment:
     description: str = ""
     tags: list = field(default_factory=list)
     seed: int = 0
+    requirements: list = field(default_factory=list)   # extra pip packages the Colab install step adds, e.g. ["math-verify"]
+    hf_repo: str = ""                 # Hugging Face model repo "owner/name": every trained checkpoint and every evaluation is saved there (needs HF_TOKEN); "" = keep results local
+                                      # (also exported as $HF_REPO for hooks)
 
     def __post_init__(self):
         self.title = self.title or self.name.replace("_", " ").title()
         if not HF_ID.match(self.base_model):
             raise ValueError(f"base_model must be a Hugging Face 'owner/name', got '{self.base_model}'")
+        if self.hf_repo and not HF_ID.match(self.hf_repo):
+            raise ValueError(f"hf_repo must be a Hugging Face 'owner/name', got '{self.hf_repo}'")
         names = [s.name for s in self.stages]
         if len(set(names)) != len(names) or {"base"} & set(names):
             raise ValueError(f"stage names must be unique and not 'base': {names}")
