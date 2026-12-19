@@ -85,7 +85,7 @@ function toast(m){ const t = document.createElement("div"); t.className = "toast
 
 async function boot(){
   try { const r = await fetch("/api/overview"); if(!r.ok) throw 0; D = await r.json(); live = true; } catch(e){ D = DEMO; live = false; }
-  $("#mode").textContent = live ? "live: reading experiments/ and runs/" : "demo data, no backend";
+  $("#mode").textContent = live ? "live: reading experiments/ and training_runs/" : "demo data, no backend";
   $("#mode").className = "badge " + (live ? "live" : "demo");
   if(!sel || !D.experiments.some(e => e.name === sel)) sel = D.experiments[0]?.name;
   render();
@@ -183,7 +183,7 @@ async function pollRuns(name){
   }
   const active = colabRuns.some(r => !["succeeded","failed"].includes(r.state));
   if(active) logTimer = setTimeout(() => pollRuns(name), 3000);
-  else if(colabRuns.filter(r => r.state === "succeeded").length > before) boot();      // new results were copied into runs/
+  else if(colabRuns.filter(r => r.state === "succeeded").length > before) boot();      // new results were copied into training_runs/
 }
 function runsPanel(){
   if(!colabRuns.length) return '<div class="card mute">No Colab runs yet. Press Run on Colab.</div>';

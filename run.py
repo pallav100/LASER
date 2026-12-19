@@ -4,7 +4,7 @@
     python run.py list                                   experiments and the plugins available
     python run.py new my_exp --stages lora_sft,grpo --model Qwen/Qwen2.5-0.5B --dataset openai/gsm8k
                                                          scaffold experiments/my_exp/experiment.py
-    python run.py colab ifeval_lora_grpo                 run on Colab through the Colab MCP server (results land in runs/)
+    python run.py colab ifeval_lora_grpo                 run on Colab through the Colab MCP server (results land in training_runs/)
     python run.py run ifeval_lora_grpo                   what the notebook runs on the Colab VM (or locally, if you have the hardware)
     python run.py run ifeval_lora_grpo --smoke           tiny end-to-end check (a few records, a few steps)
     python run.py run gsm8k_grpo --set grpo.steps=200 --set grpo.lr=5e-6 --run_id lr5e-6
@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-os.environ.setdefault("LASER_HOME", str(ROOT))      # the project folder laser reads experiments/ from and writes runs/ to
+os.environ.setdefault("LASER_HOME", str(ROOT))      # the project folder laser reads experiments/ from and writes training_runs/ to
 sys.path.insert(0, str(ROOT))
 
 TEMPLATE = '''"""{name}: {description}
@@ -100,7 +100,7 @@ def main():
         print("created", scaffold(args.name, args.stages.split(","), args.model, args.description, args.dataset, args.files, args.format))
         return
     if args.cmd == "colab":
-        from experiment_engine import colab
+        from laser_engine import colab
         st = args.stages.split(",") if args.stages else None
         if args.notebook_only:
             return print("notebook:", colab.write_notebook(args.name, args.smoke, args.set, args.run_id, st))

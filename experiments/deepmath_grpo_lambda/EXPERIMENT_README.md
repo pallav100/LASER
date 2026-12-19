@@ -205,7 +205,7 @@ Reward is the raw 0/1 accuracy on the training batch; "Shaped" is after the leng
 ## Appendix: raw per-step log
 
 Columns: `step | reward | shaped_reward | groups_with_signal | groups_all_wrong | groups_all_correct | groups_ge2_correct | tokens_mean | tokens_correct | tokens_wrong | truncated | grad_norm | seconds`.
-The last line is the total training time in seconds. Source: `history` in `runs/deepmath_grpo_lambda/lp1/stages/lp/result.json` (also in the repo under `progress/lp1/`).
+The last line is the total training time in seconds. Source: `history` in `training_runs/deepmath_grpo_lambda/lp1/stages/lp/result.json` (also in the repo under `progress/lp1/`).
 
 ```
 1|0.583|0.525|14|2|1|13|3653|3357|4068|0.46|0.044|182

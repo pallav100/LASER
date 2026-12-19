@@ -1,5 +1,5 @@
 """The orchestrator: run an experiment's stages in order, evaluate after each, save everything under
-runs/<experiment>/<run_id>/
+training_runs/<experiment>/<run_id>/
 
     config.json                      the resolved experiment (with overrides)
     stages/<stage>/checkpoint/       merged model       stages/<stage>/result.json  training summary + history

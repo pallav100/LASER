@@ -1,2 +1,20 @@
-# model weights (large)
-model_checkpoints/**/*.safetensors
+# model checkpoints (weights and all files)
+experiments/ifeval_lora_grpo/legacy/model_checkpoints/
+
+# local tooling
+.mcp.json
+.idea/
+.claude/
+
+# framework runs: keep metrics and responses, ignore weights
+training_runs/**/checkpoint/
+training_runs/_ui_*.log
+__pycache__/
+.DS_Store
+experiments/*/experiment.py.bak
+notebooks/
+credentials.json
+jobs/
+
+# design time: experiments are copied into the Colab notebook, never pushed (the repo holds only the laser package)
+

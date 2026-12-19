@@ -1,28 +1,59 @@
-# LASER
+# Instruction following with LoRA SFT and GRPO on IFEval
 
-**L**ab for **A**lignment & **S**pecialization via **E**xperimental **R**einforcement learning
+> **Result in one line:** strict prompt-level accuracy on IFEval rose from **22.0% to 39.4%** (+17.4 points) and loose prompt-level from **24.0% to 45.7%** (+21.7 points), through LoRA SFT followed by GRPO.
+> **Status:** complete. One seed, one 80-step GRPO run.
 
-LASER is a research repo for studying how to align language models efficiently with reinforcement learning. It holds small, reproducible post-training experiments (SFT, RL with verifiable rewards, benchmarking) that run on a single free Colab T4.
+## 1. Objective
 
-## Objective
-
-Align the pretrained **Qwen2.5-1.5B** base model to follow verifiable, instruction-based constraints (length, formatting, keyword, casing, punctuation and language constraints) more reliably, using a post-training pipeline cheap enough to run on a 16 GB GPU.
-
-**Result in one line:** strict prompt-level accuracy on IFEval rose from **22.0% to 39.4%** (+17.4 points) and loose prompt-level from **24.0% to 45.7%** (+21.7 points), through LoRA SFT followed by GRPO.
-
-## Methodology
-
-We follow a standard three-stage post-training recipe: a pretrained checkpoint is first adapted with supervised fine-tuning (SFT) to obtain an instruction-following initial policy, then refined with reinforcement learning from a verifiable reward, and finally evaluated on a held-out benchmark with a deterministic scorer.
+Align the pretrained **Qwen2.5-1.5B** base model to follow verifiable, instruction-based constraints more reliably.
+The constraints cover length, formatting, keywords, casing, punctuation and language.
+The post-training pipeline must be cheap enough to run on a 16 GB GPU.
 
 **Pipeline:** pretrained checkpoint → LoRA SFT → GRPO → IFEval benchmark.
+
+## 2. Setup
+
+### Models and data
+
+| Item | Choice |
+|---|---|
+| Base model | [Qwen/Qwen2.5-1.5B](https://huggingface.co/Qwen/Qwen2.5-1.5B), no instruction tuning |
+| Train data | [HuggingFaceH4/ifeval-like-data](https://huggingface.co/datasets/HuggingFaceH4/ifeval-like-data), prompts with IFEval-style verifiable constraints |
+| Benchmark | IFEval, 541 prompts, greedy decoding, up to 2048 new tokens |
+| Metrics | prompt-level and instruction-level accuracy (strict and loose), compositional decay |
+
+### Stages
+
+| Stage | Method | Reward | Starts from |
+|---|---|---|---|
+| `lora_sft` | LoRA SFT, rank 16, alpha 32, 2 epochs, lr 1e-4, sequences up to 2048 tokens | none (token-level NLL) | base |
+| `grpo` | GRPO on the same prompts | blend reward (section 4) | SFT adapter |
+
+### Key hyperparameters (GRPO, final run)
+
+| Setting | Value |
+|---|---|
+| Steps | 80 |
+| Prompts per step × group size | 16 × 4 samples (64 rollouts per step) |
+| Sampling | temperature 1.0, max 512 new tokens |
+| Optimizer | AdamW on LoRA parameters, lr 1e-4, micro-batch 2 |
+| KL coefficient β | 0.01 (reverse-KL penalty against the SFT reference policy) |
+| Policy updates per rollout | 1 (PPO-style clipping with ε = 0.2 is implemented but inactive in the on-policy case) |
+| Advantage | group-relative, std-normalized |
+| Prompt filtering | prompts over 300 tokens dropped; zero-variance groups dropped and refilled (below) |
+| Reward | blend reward (below) |
+
+### Hardware and time
+
+Everything runs on one Google Colab **NVIDIA T4 (16 GB VRAM)** in float16. Rollouts use Hugging Face `generate`, training updates only the LoRA parameters, and benchmark inference uses vLLM. Memory is kept within the 16 GB budget by the adapter-only training, the adapter-disable trick for the reference pass, a micro-batch of 2 and by dropping prompts longer than 300 tokens from RL training. The GRPO run peaked at about 11.5 GB.
+
+## 3. Methodology
+
+We follow a standard three-stage post-training recipe. A pretrained checkpoint is adapted with supervised fine-tuning, refined with reinforcement learning from a verifiable reward, and evaluated on a held-out benchmark with a deterministic scorer.
 
 ### Problem formulation
 
 Let a prompt x consist of a task description and a set of k verifiable instructions {c₁, …, c_k} (for example "at least 300 words", "no commas", "wrap the answer in double quotes"). A policy π_θ(y | x) generates a response y. Each instruction cᵢ has a deterministic checker that returns 1 if y satisfies it and 0 otherwise. The goal is to maximize the probability that y satisfies **all** k instructions of a prompt, the prompt-level criterion used by IFEval.
-
-### Base model
-
-The initial policy is the open-weight [Qwen/Qwen2.5-1.5B](https://huggingface.co/Qwen/Qwen2.5-1.5B) pretrained checkpoint from Hugging Face (1.5B parameters, decoder-only transformer). It is the base model with no instruction tuning, so it serves both as the starting point of the pipeline and as the lower-bound baseline.
 
 ### Stage 1: supervised fine-tuning with LoRA
 
@@ -51,25 +82,7 @@ The final model is published as [pollis/Qwen-2.5_1.5B_GRPO](https://huggingface.
 
 All checkpoints are evaluated on the 541 prompts of IFEval with greedy decoding and up to 2048 new tokens, using the same inference code, so differences come from the weights alone. Responses are scored with Google's official rule-based IFEval checker in two modes: **strict** (the raw response) and **loose** (the checker is retried after removing common artifacts such as a leading or trailing line and markdown markers). We report prompt-level accuracy, instruction-level accuracy and compositional decay (defined under *Design decisions*). Paired comparisons between checkpoints use the McNemar test on per-prompt outcomes.
 
-### Hardware and implementation
-
-Everything runs on one Google Colab **NVIDIA T4 (16 GB VRAM)** in float16. Rollouts use Hugging Face `generate`, training updates only the LoRA parameters, and benchmark inference uses vLLM. Memory is kept within the 16 GB budget by the adapter-only training, the adapter-disable trick for the reference pass, a micro-batch of 2 and by dropping prompts longer than 300 tokens from RL training. The GRPO run peaked at about 11.5 GB.
-
-**GRPO training configuration (final run)**
-
-| Setting | Value |
-|---|---|
-| Steps | 80 |
-| Prompts per step × group size | 16 × 4 samples (64 rollouts per step) |
-| Sampling | temperature 1.0, max 512 new tokens |
-| Optimizer | AdamW on LoRA parameters, lr 1e-4, micro-batch 2 |
-| KL coefficient β | 0.01 (reverse-KL penalty against the SFT reference policy) |
-| Policy updates per rollout | 1 (PPO-style clipping with ε = 0.2 is implemented but inactive in the on-policy case) |
-| Advantage | group-relative, std-normalized |
-| Prompt filtering | prompts over 300 tokens dropped; zero-variance groups dropped and refilled (below) |
-| Reward | blend reward (below) |
-
-## Design decisions
+## 4. Design decisions
 
 ### Rule-based verifier instead of an LLM judge
 
@@ -108,7 +121,7 @@ Evaluation and the RL reward both use **Google's official IFEval checker**, a de
 ### Saving compute by dropping flat data samples in GRPO
 - **Dropping zero-variance (flat) groups with lookup refill.** In GRPO, a prompt whose samples all get the same reward has zero group-relative advantage and contributes no gradient. After sampling, these flat groups are dropped. This makes each step of training worth the compute. This ensures updates then trains only on prompts with reward spread.
 
-## Results
+## 5. Results
 
 IFEval, 541 prompts, greedy decoding, max 2048 new tokens. All values in %.
 
@@ -129,20 +142,22 @@ IFEval, 541 prompts, greedy decoding, max 2048 new tokens. All values in %.
 - **GRPO** adds +3.7 points strict and +6.3 points loose over the SFT starting point. The loose gain is significant (paired McNemar test, p = 0.004). The strict gain is borderline (p = 0.085).
 - **Compositional decay:** all models degrade as more instruction kinds are combined. GRPO's gain over SFT grows with prompt complexity (+1.9, +4.9 and +10.6 points for 1, 2 and 3 kinds), as expected from a reward that credits full prompt-level completion. The 3-kind bucket has only 47 prompts, so that gain is noisy.
 
-**Limitations**
+## 6. Limitations and next steps
 
 - The results are from a single seed and a single 80-step run on one small model.
 - Rollouts are capped at 512 new tokens, while benchmarking allows 2048.
+- Next: multiple seeds, longer GRPO runs, and a rollout cap that matches the 2048-token benchmark.
 
+## 7. Reproduce
 
-## Repository layout
+- **Colab, from the UI:** press **Run on Colab** for `ifeval_lora_grpo`, or `python run.py colab ifeval_lora_grpo`. A free T4 is enough.
+- **Hand-run notebook:** `python run.py colab ifeval_lora_grpo --notebook-only --run_id run1`, then follow the steps in `laser/README.md`.
+- **Own GPU:** `python run.py run ifeval_lora_grpo` (add `--smoke` for a quick check).
+- **Experiment files** (this folder): `experiment.py` (stages and evaluation), `regex_evaluator` (the IFEval scorer), `v1_notebook.ipynb` (the shipped notebook of the original run).
+- **Results:** `python run.py compare ifeval_lora_grpo` prints every run and stage with paired tests. Runs are stored in `training_runs/ifeval_lora_grpo/<run_id>/`.
 
-```
-experiments/<experiment>/   design time: experiment.py (stages, metrics, customisation), plus its own eval/ scorer and legacy/ scripts
-runs/<experiment>/<run_id>/ runtime: benchmarks/, benchmark_summary.json, stages/, config.json
-laser/                      built-in logic of every stage: methods, rewards, evals, datasets, models, inference
-experiment_engine/, ui/, tests/, run.py   Colab driver, web UI, smoke test, CLI
-benchmarks/, training_logs/, jobs/, notebooks/   earlier results and local tooling, kept at the root
-```
-Datasets and models are not stored in the project. They are read from the Hugging Face cache (downloaded on first use).
-The notebook-era scripts (`training_methods/`, `batch_inference*.py`, `load_model.py`, `test_model.py`, `paths.py`, `colab_*.ipynb`) live in `experiments/ifeval_lora_grpo/legacy/`.
+## 8. References
+
+- Zhou et al. *Instruction-Following Evaluation for Large Language Models* (IFEval), [arXiv 2311.07911](https://arxiv.org/abs/2311.07911).
+- Shao et al. *DeepSeekMath* (GRPO), [arXiv 2402.03300](https://arxiv.org/abs/2402.03300).
+- SFT adapter: [pollis/Qwen-2.5_1.5B_Lora](https://huggingface.co/pollis/Qwen-2.5_1.5B_Lora). GRPO model: [pollis/Qwen-2.5_1.5B_GRPO](https://huggingface.co/pollis/Qwen-2.5_1.5B_GRPO).

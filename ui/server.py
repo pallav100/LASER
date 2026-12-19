@@ -1,5 +1,5 @@
 """Tiny stdlib web server for the demo UI: serves ui/index.html and a small JSON API over the real
-experiments/ and runs/ folders. The page also works without it (it falls back to built-in demo data).
+experiments/ and training_runs/ folders. The page also works without it (it falls back to built-in demo data).
 
     python run.py ui            # http://localhost:8000
 """
@@ -32,7 +32,7 @@ def overview():
         exp["runs"] = [{"id": rid, "label": lab, "metrics": ms} for rid, lab, ms in compare.load_rows(name)]
         exp["run_configs"] = {}
         for rid in compare.list_runs(name):      # what each run changed: --set overrides and the stage parameters it used
-            cfg = json.loads((ROOT / "runs" / name / rid / "config.json").read_text())
+            cfg = json.loads((ROOT / "training_runs" / name / rid / "config.json").read_text())
             exp["run_configs"][rid] = {"overrides": cfg.get("overrides", []), "smoke": cfg.get("smoke", False),
                                        "stages": [{"name": s["name"], "method": s["method"], "params": s["params"]} for s in cfg["stages"]]}
         experiments.append(exp)
@@ -84,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
             if name not in {p.parent.name for p in (ROOT / "experiments").glob("*/experiment.py")}:
                 return self._send(404, {"error": f"unknown experiment {name}"})
             try:
-                from experiment_engine import bundle, notebook
+                from laser_engine import bundle, notebook
                 run_id = datetime.now().strftime("%Y%m%dT%H%M%S") + "_notebook"
                 buf = io.BytesIO()
                 with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -95,10 +95,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
             return self._send(200, buf.getvalue(), "application/zip", {"Content-Disposition": f'attachment; filename="{name}_notebook.zip"'})
         if self.path == "/api/env":
-            from experiment_engine import credentials
+            from laser_engine import credentials
             return self._send(200, credentials.status())
         if self.path.startswith("/api/colab/runs/"):      # Colab runs of one experiment with their latest progress
-            from experiment_engine import colab
+            from laser_engine import colab
             return self._send(200, {"runs": colab.jobs(self.path.rsplit("/", 1)[1])[:5]})
         self._send(200, (ROOT / "ui" / "index.html").read_bytes(), "text/html; charset=utf-8")
 
@@ -126,16 +126,16 @@ class Handler(BaseHTTPRequestHandler):
                 name = body["name"]
                 if name not in {p.parent.name for p in (ROOT / "experiments").glob("*/experiment.py")}:
                     return self._send(400, {"error": f"unknown experiment {name}"})
-                from experiment_engine import colab
+                from laser_engine import colab
                 return self._send(200, colab.start(name, bool(body.get("smoke"))))
             if self.path == "/api/env":      # save tokens; empty fields keep their stored value
-                from experiment_engine import credentials
+                from laser_engine import credentials
                 fields = {"hf_token": body.get("hf_token", "")}
                 credentials.save(**fields)
                 return self._send(200, credentials.status())
             if self.path == "/api/env/test":   # check the stored Hugging Face token
                 import urllib.request
-                from experiment_engine import credentials
+                from laser_engine import credentials
                 tok = credentials.get("hf_token")
                 if not tok:
                     return self._send(400, {"error": "no Hugging Face token saved"})
