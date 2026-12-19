@@ -3,8 +3,11 @@ experiments/ and runs/ folders. The page also works without it (it falls back to
 
     python run.py ui            # http://localhost:8000
 """
+import io
 import json
 import sys
+import zipfile
+from datetime import datetime
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -59,10 +62,12 @@ def _validate(source, name):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, code, body, ctype="application/json"):
+    def _send(self, code, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -74,6 +79,21 @@ class Handler(BaseHTTPRequestHandler):
             f = ROOT / "experiments" / self.path[len("/api/source/"):] / "experiment.py"
             ok = f.parent.parent == ROOT / "experiments" and f.exists()
             return self._send(200 if ok else 404, {"source": f.read_text()} if ok else {"error": "not found"})
+        if self.path.startswith("/api/notebook/"):      # the experiment as a notebook to run anywhere: the notebook plus the two code zips it asks you to upload
+            name = self.path[len("/api/notebook/"):].split("?")[0]
+            if name not in {p.parent.name for p in (ROOT / "experiments").glob("*/experiment.py")}:
+                return self._send(404, {"error": f"unknown experiment {name}"})
+            try:
+                from experiment_engine import bundle, notebook
+                run_id = datetime.now().strftime("%Y%m%dT%H%M%S") + "_notebook"
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                    z.writestr(f"{name}/{name}_{run_id}.ipynb", json.dumps(notebook.build(name, run_id), indent=1))
+                    z.writestr(f"{name}/laser_code.zip", bundle.laser_zip(), zipfile.ZIP_STORED)
+                    z.writestr(f"{name}/experiment_code.zip", bundle.experiment_zip(name), zipfile.ZIP_STORED)
+            except Exception as e:  # noqa: BLE001
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+            return self._send(200, buf.getvalue(), "application/zip", {"Content-Disposition": f'attachment; filename="{name}_notebook.zip"'})
         if self.path == "/api/env":
             from experiment_engine import credentials
             return self._send(200, credentials.status())
@@ -108,9 +128,6 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": f"unknown experiment {name}"})
                 from experiment_engine import colab
                 return self._send(200, colab.start(name, bool(body.get("smoke"))))
-            if self.path == "/api/resume":    # continue a failed Colab run
-                from experiment_engine import colab
-                return self._send(200, colab.resume(body["run_id"]))
             if self.path == "/api/env":      # save tokens; empty fields keep their stored value
                 from experiment_engine import credentials
                 fields = {"hf_token": body.get("hf_token", "")}

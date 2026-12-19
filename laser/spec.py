@@ -55,6 +55,7 @@ class Stage:
     eval: bool = True                 # evaluate this stage's checkpoint? False skips it (e.g. an intermediate stage)
     metrics: list = field(default_factory=list)      # extra metrics measured only for THIS stage (names or functions)
     exclude_metrics: list = field(default_factory=list)   # metric names to leave out of this stage's results (they make no sense here)
+    title: str = ""                   # what people read in the notebook and the UI, e.g. "GRPO + length penalty"; `name` stays the id (folders, Hugging Face paths, "train:<name>")
 
     def __post_init__(self):
         for label, v in (("start_from", self.start_from), ("push_to", self.push_to)):

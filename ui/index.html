@@ -40,7 +40,14 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;p
 .hint{font-size:13px;color:var(--mute);border-left:3px solid var(--line);padding-left:10px;margin:16px 0}
 .spin{display:inline-block;width:11px;height:11px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:6px}@keyframes sp{to{transform:rotate(360deg)}}
 .pbar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin:8px 0}.pbar>div{height:100%;background:var(--accent2);transition:width .4s}
-.chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.chips .tag{margin:0}.chips .done{color:var(--accent2)}.chips .failed{color:var(--warn);border-color:var(--warn)}.chips .running{color:var(--accent);border-color:var(--accent)}
+.runpipe{display:flex;flex-wrap:wrap;align-items:center;row-gap:8px;margin:12px 0 6px}
+.runnode{display:inline-flex;align-items:center;gap:7px;padding:5px 12px 5px 8px;border:1.5px solid var(--line);border-radius:8px;font-size:12.5px;background:var(--card);color:var(--mute);opacity:.5}
+.runnode .runic{width:17px;height:17px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:1.5px solid currentColor;box-sizing:border-box}
+.runnode.running{opacity:1;color:var(--accent);border-color:var(--accent);font-weight:600}.runnode.running .runic{border:0}.runnode.running .spin{margin:0;width:15px;height:15px;border-width:2.5px}
+.runnode.done{opacity:1;color:var(--ink);border-color:#16a34a}.runnode.done .runic{background:#16a34a;border-color:#16a34a;color:#fff}
+.runnode.failed{opacity:1;color:#dc2626;border-color:#dc2626;font-weight:600}.runnode.failed .runic{background:#dc2626;border-color:#dc2626;color:#fff}
+.runconn{flex:none;margin:0 5px;font-size:18px;line-height:1;color:var(--line)}.runconn.done{color:#16a34a}
+.runerr{margin:8px 0 2px;color:#dc2626;font-size:13px;word-break:break-word}
 .alert{position:fixed;top:72px;right:16px;max-width:min(440px,92vw);background:var(--card);color:var(--ink);border:1px solid var(--warn);border-left:5px solid var(--warn);border-radius:10px;padding:12px 38px 12px 14px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.2);z-index:9}.alert b{display:block;margin-bottom:4px}.alert .x{position:absolute;top:6px;right:10px;background:none;border:0;font-size:18px;color:var(--mute);cursor:pointer}
 .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--code);color:var(--codeink);padding:10px 16px;border-radius:10px;font-size:13px;max-width:92vw}
 @media(max-width:760px){.split{grid-template-columns:1fr}}
@@ -102,13 +109,14 @@ function home(){
 }
 function detail(){
   const e = D.experiments.find(x => x.name === sel); if(!e) return home();
-  const stages = e.stages.map(s => `<span class="arrow">→</span><div class="node"><b>${esc(s.name)}</b><span>${s.method}${s.reward?" · reward: "+s.reward:""}</span></div><span class="arrow">→</span><div class="node eval"><b>eval</b><span>${e.eval?.evaluator||""}</span></div>`).join("");
+  const stages = e.stages.map(s => `<span class="arrow">→</span><div class="node"><b>${esc(s.title||s.name)}</b><span>${s.method}${s.reward?" · reward: "+s.reward:""}</span></div><span class="arrow">→</span><div class="node eval"><b>eval</b><span>${e.eval?.evaluator||""}</span></div>`).join("");
   const last = e.stages.at(-1)?.name || "stage";
   return `<button class="back" onclick="go('home')">← All experiments</button><h2>${esc(e.title||e.name)}</h2><span class="id">${e.name}</span><p class="mute">${esc(e.description)}</p>
   <h3>Pipeline</h3><div class="pipe"><div class="node base"><b>base</b><span>${esc(e.base_model)}</span></div><span class="arrow">→</span><div class="node eval"><b>eval</b><span>baseline</span></div>${stages}</div>
   <h3>Stage settings</h3><div class="card" style="overflow:auto"><table><tr><th>stage</th><th>method</th><th>overrides of the method defaults</th><th>custom steps</th></tr>${e.stages.map(s=>`<tr><td>${esc(s.name)}</td><td>${s.method}</td><td><code>${esc(JSON.stringify(s.params||{}))}</code></td><td>${customSteps(s).map(c=>`<span class="tag">${esc(c)}</span>`).join("")||'<span class="mute">none</span>'}</td></tr>`).join("")}</table>${(e.eval?.metrics||[]).length||e.eval?.after?`<p class="mute" style="margin-top:8px">Evaluation adds: ${[...(e.eval.metrics||[]).map(m=>"metric "+m), ...(e.eval.after?["after-eval step "+e.eval.after]:[])].map(c=>`<span class="tag">${esc(c)}</span>`).join("")}</p>`:""}</div>
   <h3>Run</h3><div class="row"><button class="pri" onclick="run('${e.name}',false)">Run on Colab</button><button class="sec" onclick="openEdit('${e.name}')">Edit experiment</button><button class="sec" onclick="run('${e.name}',true)">Smoke test on Colab</button>
-  <button class="sec" onclick="navigator.clipboard?.writeText('python run.py run ${e.name}');toast('copied')">Copy command</button></div>
+  <button class="sec" onclick="downloadNotebook('${e.name}')">Download notebook</button></div>
+  <p class="mute" style="font-size:13px;margin:6px 0">The download is a zip with the notebook and the two code zips it needs (laser and this experiment, as they are on this machine now). In Colab or any GPU notebook: upload all three files, then run the cells.</p>
   <pre>python run.py run ${e.name} --set ${last}.lr=5e-6 --run_id lr5e-6   # override any stage parameter, keep runs side by side</pre><pre id="log" hidden style="white-space:pre-wrap"></pre>
   <h3>Colab runs</h3><div id="colabruns">${runsPanel()}</div>
   <h3>Results</h3>${(e.runs||[]).length ? bars(e.runs) : '<div class="card mute">No runs yet.</div>'}`;
@@ -142,6 +150,10 @@ function alertErr(title, msg){      // stays until closed
   el.innerHTML = `<button class="x" onclick="this.parentElement.remove()">×</button><b>${esc(title)}</b>${esc(msg)}`;
   document.body.append(el);
 }
+function downloadNotebook(name){
+  if(!live){ toast("Demo mode. Start the UI with  python run.py ui  to download a notebook"); return; }
+  location.href = "/api/notebook/" + name;
+}
 async function run(name, smoke){
   if(!live){ toast("Demo mode. Start the UI with  python run.py ui  to run on Colab"); return; }
   banner("Creating the Colab notebook connection… a Colab tab will open");
@@ -149,12 +161,6 @@ async function run(name, smoke){
   try { r = await (await fetch("/api/run",{method:"POST",body:JSON.stringify({name,smoke})})).json(); }
   catch(e){ r = {error: "could not reach the LASER server: " + e}; }
   if(r.error){ banner(null); alertErr("Could not start the Colab run", r.error); return; }
-  pollRuns(name);
-}
-async function resumeRun(name, id){
-  const r = await (await fetch("/api/resume",{method:"POST",body:JSON.stringify({run_id:id})})).json();
-  if(r.error){ alertErr("Could not resume", r.error); return; }
-  banner("Reconnecting to Colab…");
   pollRuns(name);
 }
 let colabRuns = [], alerted = new Set();
@@ -182,14 +188,15 @@ async function pollRuns(name){
 function runsPanel(){
   if(!colabRuns.length) return '<div class="card mute">No Colab runs yet. Press Run on Colab.</div>';
   const pill = {queued:"queued", connecting:"waiting for you in the browser", preparing:"setting up", running:"running", paused:"paused", fetching:"copying results", succeeded:"succeeded", failed:"failed"};
-  const mark = {done:"✓ ", failed:"✗ ", running:"", pending:""};
+  const icon = {done:"✓", failed:"✗", running:'<span class="spin"></span>', pending:""};
+  const pipeline = steps => (steps || []).map((x, k) => (k ? `<span class="runconn ${steps[k-1].status === "done" ? "done" : ""}">›</span>` : "") +
+    `<span class="runnode ${x.status}"><span class="runic">${icon[x.status] ?? ""}</span>${esc(x.name)}</span>`).join("");
   return colabRuns.map(r => { const st = r.stage || {}, busy = !["succeeded","failed"].includes(r.state);
-    return `<div class="card" style="margin-bottom:10px"><b>${esc(r.run_id)}</b> <span class="tag">${busy ? '<span class="spin"></span>' : ""}${esc(pill[r.state] || r.state)}</span>
-    ${r.state === "failed" ? `<button class="sec" style="margin-left:8px" onclick="resumeRun('${r.experiment}','${r.run_id}')">Resume</button>` : ""}
+    return `<div class="card" style="margin-bottom:10px"><b>${esc(r.run_id)}</b> <span class="tag"${r.state === "failed" ? ' style="color:#dc2626;border-color:#dc2626"' : r.state === "succeeded" ? ' style="color:#16a34a;border-color:#16a34a"' : ""}>${busy ? '<span class="spin"></span>' : ""}${esc(pill[r.state] || r.state)}</span>
     <div class="pbar"><div style="width:${Math.round((r.progress || 0) * 100)}%"></div></div>
     <p class="mute" style="font-size:13px;margin:4px 0">${Math.round((r.progress || 0) * 100)}% · ${esc(r.message || "")}${st.name ? " · stage " + st.index + "/" + st.total + " " + esc(st.name) + " (" + esc(st.phase) + ")" : ""}</p>
-    <div class="chips">${(r.steps || []).map(x => `<span class="tag ${x.status}">${mark[x.status] || ""}${esc(x.name)}</span>`).join("")}</div>
-    ${r.error ? `<p style="color:var(--warn);font-size:13px;margin:6px 0"><b>Error</b> in cell ${r.error.cell} (${esc(r.error.step)})${r.error.stage ? ", stage " + esc(r.error.stage) : ""}: ${esc(r.error.message)}</p>` : ""}
+    <div class="runpipe">${pipeline(r.steps)}</div>
+    ${r.error ? `<p class="runerr"><b>Error</b> in step ${r.error.cell} (${esc(r.error.step)})${r.error.stage ? ", stage " + esc(r.error.stage) : ""}: ${esc(r.error.message)}</p>` : ""}
     ${r.tail && busy ? `<pre style="white-space:pre-wrap;margin-top:6px;font-size:12px">${esc(r.tail)}</pre>` : ""}</div>`; }).join("");
 }
 let env = null;
@@ -224,23 +231,32 @@ async function openEdit(name){
   if(live){ const r = await fetch("/api/source/"+name); if(r.ok) edit.src = (await r.json()).source; }
   go("edit");
 }
-const FIELD = {title:/\btitle="([^"\n]*)"/, description:/\bdescription="([^"\n]*)"/, model:/\bbase_model="([^"\n]*)"/};
-const getField = k => (edit.src.match(FIELD[k]) || [])[1];
+const STR = /"(?:[^"\\\n]|\\.)*"/g;      // one Python string literal
+const FIELD = {title:/\btitle="([^"\n]*)"/, model:/\bbase_model="([^"\n]*)"/,
+               description:/\bdescription=(?:\(\s*(?:"(?:[^"\\\n]|\\.)*"\s*)+\)|"(?:[^"\\\n]|\\.)*")/};      // "text", or ("text" "more text", ...) over several lines
+function getField(k){
+  const m = edit.src.match(FIELD[k]);
+  if(!m) return undefined;
+  if(k !== "description") return m[1];
+  return m[0].match(STR).map(l => { try { return JSON.parse(l); } catch(e){ return l.slice(1, -1); } }).join("");
+}
 function setField(k, v){
   const key = {title:"title", description:"description", model:"base_model"}[k];
-  edit.src = edit.src.replace(FIELD[k], () => `${key}="${v.replace(/["\\\n]/g, "")}"`);
+  const text = k === "description" ? JSON.stringify(v) : `"${v.replace(/["\\\n]/g, "")}"`;      // description: any text, written back as one quoted string
+  edit.src = edit.src.replace(FIELD[k], () => `${key}=${text}`);
   $("#src").value = edit.src;
 }
 function editView(){
   const e = D.experiments.find(x => x.name === edit.name) || {stages:[]};
-  const field = (k, label) => getField(k) === undefined
+  const field = (k, label, rows) => getField(k) === undefined
     ? `<label>${label}</label><input disabled value="(set in code)">`
-    : `<label>${label}</label><input value="${esc(getField(k))}" oninput="setField('${k}', this.value)">`;
+    : rows ? `<label>${label}</label><textarea rows="${rows}" oninput="setField('${k}', this.value)" style="width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);resize:vertical">${esc(getField(k))}</textarea>`
+           : `<label>${label}</label><input value="${esc(getField(k))}" oninput="setField('${k}', this.value)">`;
   return `<button class="back" onclick="go('detail')">← Back to experiment</button><h2>Edit: ${esc(e.title||edit.name)}</h2>
   <p class="mute">Quick fields rewrite the matching line in <code>experiments/${esc(edit.name)}/experiment.py</code>; everything else (stages, parameters, rewards, data cleanup) is edited in the code on the right.</p>
   <div class="split" style="margin-top:12px"><div class="card">
-  ${field("title","Title")}${field("description","Description")}${field("model","Base model (Hugging Face id)")}
-  <label>Stages (read-only summary)</label>${e.stages.map(s=>`<div class="node" style="margin:4px 0"><b>${esc(s.name)}</b><span>${s.method}${s.reward?" · "+s.reward:""}</span></div>`).join("")||'<p class="mute">-</p>'}
+  ${field("title","Title")}${field("description","Description",5)}${field("model","Base model (Hugging Face id)")}
+  <label>Stages (read-only summary)</label>${e.stages.map(s=>`<div class="node" style="margin:4px 0"><b>${esc(s.title||s.name)}</b><span>${s.method}${s.reward?" · "+s.reward:""}</span></div>`).join("")||'<p class="mute">-</p>'}
   <div class="row" style="margin-top:16px"><button class="pri" onclick="saveEdit()">Save</button><button class="sec" onclick="go('detail')">Cancel</button></div>
   <p class="mute" style="font-size:12px">Saving checks the file loads and keeps a copy as experiment.py.bak.</p></div>
   <div><textarea id="src" spellcheck="false" oninput="edit.src=this.value" style="width:100%;min-height:520px;background:var(--code);color:var(--codeink);border:0;border-radius:10px;padding:14px;font:12.5px/1.5 ui-monospace,monospace;resize:vertical">${esc(edit.src)}</textarea></div></div>`;
