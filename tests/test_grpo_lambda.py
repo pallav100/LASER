@@ -3,7 +3,7 @@
     python tests/test_grpo_lambda.py
 1. the three reward-shaping functions on hand-built batches
 2. the math_verify reward and the chat formatters
-3. engine: shape_rewards override, a list of eval benchmarks, sampled decoding, token metrics, on a tiny random model
+3. engine: the reward_shaping param, a list of eval benchmarks, sampled decoding, the built-in token_usage metric, on a tiny random model
 4. the experiment file loads, and its Colab notebook is generated
 """
 import json
@@ -48,12 +48,16 @@ assert info0["efficiency_groups"] == 0 and torch.equal(lam0, correct)
 tie = torch.ones(8, 4)
 t1, _ = shape_grpo_lambda(tie, torch.rand(8, 4) * 100, {**p, "lam": 0.25})
 assert int(((t1 < 1).any(dim=1)).sum()) == 2, "all groups tied: exactly round(0.25 * 8) = 2 get shaped"
+t2, _ = shape_grpo_lambda(tie, torch.rand(8, 4) * 100, {**p, "lam": 0.25, "lam_tie_break": "first"})
+assert (t2[:2] < 1).any(dim=1).all() and not (t2[2:] < 1).any(), "lam_tie_break='first': ties keep batch order"
+graded = torch.tensor([[0.9, 0.8, 0.3, 0.6]])        # a graded reward: correct_above decides what counts as correct
+assert efficiency_reward(graded, torch.tensor([[10., 20., 30., 40.]]), 0.2, correct_above=0.5)[0, 2] == 0, "below correct_above: wrong"
+assert torch.all(efficiency_reward(correct, lengths, 0.2, min_correct=5) == correct), "lp_min_correct above the group size: no penalty anywhere"
 print("shaping OK")
 
 # ---- 2. reward + formatters -------------------------------------------------------------------------------------
 from laser.registry import FORMATTERS, REWARDS
 import experiments.deepmath_grpo_lambda.eval.math_verify  # noqa: F401  (the experiment's own checker and formatters)
-from experiments.deepmath_grpo_lambda.eval.token_stats import token_stats
 
 row = FORMATTERS.get("deepmath_chat")({"question": "What is 2+3?", "final_answer": "5", "difficulty": "3.5"})
 assert row["prompt"].startswith("<|im_start|>user\nWhat is 2+3?") and row["prompt"].endswith("<|im_start|>assistant\n")
@@ -109,11 +113,11 @@ exp = Experiment(
     name="smoke_lambda", base_model="test/tiny", requirements=["math-verify"],
     stages=[Stage("lam", "grpo", DatasetSpec("test/t", "x.jsonl", limit=20), reward="odd_length", start_from="base",
                   params=dict(dtype="float32", group_size=4, prompts_per_step=4, beta=0.0, sort_by_length=True, gradient_checkpointing=True),
-                  overrides={"shape_rewards": spy_shape})],
-    eval=EvalSpec(bench, "reward_mean", dict(reward="odd_length"), max_new_tokens=8, sampling=dict(temperature=0.7, top_p=0.9), metrics=[token_stats]))
+                  reward_shaping=spy_shape)],
+    eval=EvalSpec(bench, "reward_mean", dict(reward="odd_length"), max_new_tokens=8, sampling=dict(temperature=0.7, top_p=0.9)))      # token_usage: built in
 run_dir = runner.run_experiment(exp, run_id="r1", smoke=True)
 summary = json.loads((run_dir / "benchmark_summary.json").read_text())
-assert seen, "shape_rewards was never called"
+assert seen, "reward_shaping was never called"
 hist = json.loads((run_dir / "stages/lam/result.json").read_text())["history"]
 assert any("efficiency_groups" in h and "shaped_reward_mean" in h for h in hist), hist
 for label in ("base", "lam"):
@@ -123,9 +127,15 @@ assert "compression_ratio" in summary["lam"] and "compression_ratio" not in summ
 rows_out = [json.loads(l) for l in (run_dir / "benchmarks/base/responses.jsonl").read_text().splitlines()]
 assert len(rows_out) == 8 and {r["meta"]["benchmark"] for r in rows_out} == {"aa", "bb"} and all("n_tokens" in r for r in rows_out)
 
-# the registered methods: same loop, shaping built in; a custom shape_rewards override is refused
+# the registered methods: same loop, shaping built in; a second shaping, or one for a method that takes none, is refused
 from laser import METHODS
-assert {"grpo_lambda", "grpo_lp"} <= set(METHODS.names()) and "shape_rewards" not in METHODS.meta["grpo_lambda"]["overridable"]
+assert {"grpo_lambda", "grpo_lp"} <= set(METHODS.names()) and METHODS.meta["grpo"]["reward_shaping"] and not METHODS.meta["grpo_lambda"].get("reward_shaping")
+for method in ("grpo_lambda", "lora_sft"):
+    try:
+        runner.run_experiment(Experiment(name="bad_shape", base_model="test/tiny", eval=exp.eval, stages=[Stage("x", method, DatasetSpec("test/t", "x.jsonl"), reward="odd_length", reward_shaping=spy_shape)]), run_id=method, smoke=True, skip_eval=True)
+        raise AssertionError(f"{method} accepted a reward_shaping")
+    except SystemExit as e:
+        assert "reward_shaping" in str(e), e
 exp_m = Experiment(
     name="smoke_method", base_model="test/tiny", requirements=["math-verify"],
     stages=[Stage("lam", "grpo_lambda", DatasetSpec("test/t", "x.jsonl", limit=20), reward="odd_length", start_from="base",
@@ -134,10 +144,10 @@ exp_m = Experiment(
 rd = runner.run_experiment(exp_m, run_id="rm", smoke=True)
 assert any("efficiency_groups" in h for h in json.loads((rd / "stages/lam/result.json").read_text())["history"])
 
-bad = Experiment(name="bad", base_model="test/tiny", eval=exp.eval, stages=[Stage("x", "grpo", DatasetSpec("test/t", "x.jsonl"), reward="odd_length", params=dict(dynamic_sampling=True), overrides={"shape_rewards": spy_shape})])
+bad = Experiment(name="bad", base_model="test/tiny", eval=exp.eval, stages=[Stage("x", "grpo", DatasetSpec("test/t", "x.jsonl"), reward="odd_length", params=dict(dynamic_sampling=True), reward_shaping=spy_shape)])
 try:
     runner.run_experiment(bad, run_id="r2", smoke=True)
-    raise AssertionError("shape_rewards + dynamic_sampling accepted")
+    raise AssertionError("reward_shaping + dynamic_sampling accepted")
 except SystemExit as e:
     assert "dynamic_sampling" in str(e)
 # common Hugging Face saving: hf_repo set -> every trained stage and every evaluation is pushed, to the default or the given paths

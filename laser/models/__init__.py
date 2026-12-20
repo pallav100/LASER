@@ -38,7 +38,7 @@ def get_device() -> str:
 
 
 def get_dtype(name: str, device: str):
-    if name == "auto":      # bfloat16 where the GPU has it (Ampere, e.g. A100: no overflow, no loss scaler); a T4 has none: half precision
+    if name == "auto":      # bfloat16 where the GPU supports it (compute capability 8+: no overflow, no loss scaler), else half precision
         if device == "cuda":
             return torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
         return torch.bfloat16 if device == "mps" else torch.float32

@@ -1,5 +1,5 @@
 """Run by laser.inference as a subprocess: python vllm_worker.py model prompts.json out.json max_new max_len [config.json]
-config.json (optional): dtype, gpu_memory_utilization, kv_cache_dtype, temperature, top_p, top_k. Without it: greedy, half precision, 60% of the GPU (the T4 defaults).
+config.json (optional): dtype, gpu_memory_utilization, kv_cache_dtype, temperature, top_p, top_k. Without it: greedy, half precision, 60% of the GPU.
 Writes the texts to out.json and the generated token counts to out.json.tokens."""
 import json
 import os

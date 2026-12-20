@@ -1,4 +1,5 @@
 """Training methods. Each is `@register_method(name, defaults=..., smoke=...)` over `fn(ctx) -> dict`.
+A method that applies a reward shaping passed in by the experiment registers with reward_shaping=True.
 
 The runner hands a method a StageContext and expects a trained, merged checkpoint in ctx.out_dir
 (use laser.models.save_merged) and a JSON-able dict back (e.g. {"train_seconds": .., "history": [..]}).
@@ -18,6 +19,7 @@ class StageContext:
     seed: int = 0
     reward: Optional[Callable] = None  # reward(record, response) -> float, with reward_params already bound
     overrides: dict = None             # Stage.overrides: functions replacing the parts the method lists as `overridable`
+    reward_shaping: Optional[Callable] = None   # Stage.reward_shaping: fn(rewards[P, G], lengths[P, G], params) -> rewards or (rewards, info), for methods that accept it
 
 
 from . import dpo, grpo, lora_sft  # noqa: E402,F401

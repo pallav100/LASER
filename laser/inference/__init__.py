@@ -43,11 +43,23 @@ def _worker_env():
     return env
 
 
+def gpu_memory_share(cap=0.85, margin=0.08):
+    """The share of GPU memory the vLLM worker may claim: what is free now, less a margin for its CUDA context, at most `cap`.
+    Read from nvidia-smi, so it fits any GPU and whatever this process still holds, without starting CUDA here."""
+    try:
+        line = subprocess.run(["nvidia-smi", "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, check=True).stdout.splitlines()[0]
+        free, total = (float(x) for x in line.split(","))
+        return round(max(0.3, min(cap, free / total - margin)), 2)
+    except (OSError, subprocess.CalledProcessError, ValueError, IndexError):
+        return 0.6
+
+
 def _vllm(model_path, prompts, max_new_tokens, max_model_len, batch_size, sampling=None):
     with tempfile.TemporaryDirectory() as tmp:
         pf, of, cf = Path(tmp) / "prompts.json", Path(tmp) / "out.json", Path(tmp) / "config.json"
         pf.write_text(json.dumps(prompts), encoding="utf-8")
-        cf.write_text(json.dumps({"dtype": vllm_dtype(), "gpu_memory_utilization": 0.85 if vllm_dtype() == "bfloat16" else 0.6, **(sampling or {})}))
+        cf.write_text(json.dumps({"dtype": vllm_dtype(), "gpu_memory_utilization": gpu_memory_share(), **(sampling or {})}))
         subprocess.run([sys.executable, str(Path(__file__).with_name("vllm_worker.py")),
                         str(model_path), str(pf), str(of), str(max_new_tokens), str(max_model_len), str(cf)], check=True, env=_worker_env())
         return json.loads(of.read_text(encoding="utf-8")), json.loads(Path(str(of) + ".tokens").read_text())

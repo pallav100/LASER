@@ -4,8 +4,8 @@ fetched into the Hugging Face cache (downloaded once, then read from the cache).
     from laser.datasets.hub import Dataset
 
     ds = Dataset.from_hub(
-        repo_id="google/IFEval",
-        filename="ifeval_input_data.jsonl",
+        repo_id="owner/dataset",
+        filename="data/test.jsonl",
     )
 
 Supported file types: .jsonl, .csv (all values are strings), .parquet (needs pyarrow).
