@@ -147,6 +147,19 @@ def push_checkpoint(ckpt: Path, repo_id: str):
     log(f"uploaded {ckpt.parent.name} to https://huggingface.co/{repo_id}")
 
 
+def _check_needs(st, name, records):
+    """Stop before training when the stage lacks what its method needs (METHODS meta `needs`): a reward, or record fields."""
+    needs = METHODS.meta.get(name, {}).get("needs", [])
+    if "reward" in needs and not st.reward:
+        raise SystemExit(f"stage '{st.name}': {name} trains against a reward: set Stage(reward=...)")
+    fields = [k for k in needs if k != "reward"]
+    if fields and not records:
+        raise SystemExit(f"stage '{st.name}': {name} needs training records with {fields}: set Stage(dataset=...)")
+    missing = sorted({k for r in records for k in fields if k not in r})
+    if missing:
+        raise SystemExit(f"stage '{st.name}': {name} needs every record to have {fields}; missing {missing}. Add them in the dataset's format function")
+
+
 def select_phases(exp: Experiment, stages):
     """stages: None (everything) or tokens: 'base' / 'eval:base' (score the base model), '<stage>' (train + score it),
     'train:<stage>' (train only), 'eval:<stage>' (score only). Returns (train(name), evaluate(label))."""
@@ -258,6 +271,7 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
                         "hf_repo": exp.hf_repo, "save_to_hf": save}      # hooks save to the repo only when the run does
                 if st.before:
                     st.before(info)
+                _check_needs(st, name, records)
                 log(f"stage '{st.name}' ({name}) from '{start}': {len(records)} records, params {params}")
                 started = datetime.now()
                 result = method(methods.StageContext(checkpoints[start], str(ckpt), records, params, exp.seed, reward, st.overrides, st.reward_shaping))

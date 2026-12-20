@@ -6,7 +6,12 @@ from laser.spec import EvalResult
 from experiments.ifeval_lora_grpo.eval.ifeval import input_example, load_lib, load_report_helpers
 
 
-@register_evaluator("ifeval")
+@register_evaluator("ifeval", docs={
+    "prompt_acc_strict": "Share of prompts where every instruction is followed, checked on the answer as written.",
+    "prompt_acc_loose": "Same, after forgiving formatting (markdown markers, an extra first or last line).",
+    "instruction_acc_strict": "Share of all instructions followed, checked on the answer as written.",
+    "instruction_acc_loose": "Same, after forgiving formatting (markdown markers, an extra first or last line).",
+    "decay_*": "Prompts fully followed when they combine this many kinds of instruction (strict)."})
 def ifeval(records, responses):
     """IFEval: prompt-level and instruction-level accuracy (strict and loose) plus strict compositional decay."""
     lib, helpers = load_lib(), load_report_helpers()

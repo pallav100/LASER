@@ -2,7 +2,10 @@ from ..registry import REWARDS, register_evaluator
 from ..spec import EvalResult
 
 
-@register_evaluator("reward_mean")
+@register_evaluator("reward_mean", docs={
+    "reward_mean": "Average reward of the model's answers.",
+    "accuracy": "Share of answers that pass (reward at or above the pass threshold; for a 0/1 reward, the share correct).",
+    "acc_*": "Accuracy on this benchmark."})
 def reward_mean(records, responses, reward, reward_params=None, pass_threshold=1.0):
     """Mean of the experiment's reward (registered name or function) over the eval set, and the share scoring >= pass_threshold (accuracy for 0/1 rewards)."""
     fn = REWARDS.get(reward)

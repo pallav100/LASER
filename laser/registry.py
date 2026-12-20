@@ -35,6 +35,7 @@ class Registry:
         return sorted(self._items)
 
 
+# EVALUATORS and METRICS meta `docs`: {metric name, or "prefix_*": one-line definition}, shown next to results in the UI
 METHODS = Registry("method")          # fn(ctx: StageContext) -> dict ; meta: defaults, smoke, needs, description
 REWARDS = Registry("reward")          # fn(record, response, **params) -> float
 EVALUATORS = Registry("evaluator")    # fn(records, responses, **params) -> EvalResult | dict

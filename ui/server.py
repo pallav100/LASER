@@ -1,5 +1,5 @@
-"""Tiny stdlib web server for the demo UI: serves ui/index.html and a small JSON API over the real
-experiments/ and training_runs/ folders. The page also works without it (it falls back to built-in demo data).
+"""Stdlib web server for the UI: serves ui/index.html and a JSON API over experiments/ and training_runs/.
+Without it the page falls back to built-in demo data.
 
     python run.py ui            # http://localhost:8000
 """
@@ -23,19 +23,19 @@ def _name(o):
 
 def overview():
     from laser import compare, runner
-    from laser.registry import EVALUATORS, FORMATTERS, METHODS, REWARDS
+    from laser.registry import EVALUATORS, FORMATTERS, METHODS, METRICS, REWARDS
     from laser_engine import credentials
     experiments = []
     for name in runner.list_experiments():
         try:
             exp = json.loads(json.dumps(asdict(runner.load_experiment(name)), default=_name))
-        except Exception as e:  # one broken experiment file should not hide the others
+        except Exception as e:  # one broken experiment must not hide the others
             exp = {"name": name, "description": f"failed to load: {e}", "stages": [], "tags": [], "base_model": "?"}
         exp["reference"] = _reference(name)
         exp["user_hf_repo"] = _saved_repo(name)
         exp["runs"] = [{"id": rid, "label": lab, "metrics": ms} for rid, lab, ms in compare.load_rows(name)]
         exp["run_configs"] = {}
-        for rid in compare.list_runs(name):      # what each run changed: --set overrides and the stage parameters it used
+        for rid in compare.list_runs(name):      # each run's --set overrides and stage params
             cfg = json.loads((ROOT / "training_runs" / name / rid / "config.json").read_text())
             exp["run_configs"][rid] = {"overrides": cfg.get("overrides", []), "smoke": cfg.get("smoke", False),
                                        "stages": [{"name": s["name"], "method": s["method"], "params": s["params"]} for s in cfg["stages"]]}
@@ -43,12 +43,13 @@ def overview():
     methods = {n: {"description": METHODS.meta[n].get("description", ""), "defaults": METHODS.meta[n].get("defaults", {})}
                for n in METHODS.names()}
     return {"experiments": experiments,
+            "metric_docs": {k: v for reg in (EVALUATORS, METRICS) for meta in reg.meta.values() for k, v in meta.get("docs", {}).items()},
             "registry": {"methods": methods, "rewards": REWARDS.names(), "evaluators": EVALUATORS.names(), "formatters": FORMATTERS.names()},
             "hf_token_set": bool(credentials.get("hf_token"))}
 
 
 def _repo_override(hf_repo):
-    """The user's own Hugging Face repo for a run, as the override `hf_repo=<owner/name>` ("" = the experiment's own repo)."""
+    """The user's Hugging Face repo for a run, as the override `hf_repo=<owner/name>` ("" = the experiment's repo)."""
     return [f"hf_repo={hf_repo.strip()}"] if hf_repo and hf_repo.strip() else []
 
 
@@ -58,7 +59,7 @@ def _saved_repo(name):
 
 
 def _reference(name):
-    """The author's successful run, shipped in the experiment folder experiments/<name>/: results.json (metrics per stage) and notebook.ipynb."""
+    """The author's run, shipped in experiments/<name>/: results.json (metrics per stage) and notebook.ipynb."""
     d = ROOT / "experiments" / name
     f = d / "results.json"
     if not f.exists():
@@ -67,7 +68,7 @@ def _reference(name):
 
 
 def _validate(source, name):
-    """Return an error message, or None if the source compiles, loads and defines `experiment` with the same name."""
+    """An error message, or None if the source compiles, loads and defines `experiment` with this name."""
     import importlib.util
     import tempfile
     try:
@@ -99,11 +100,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/overview":
             return self._send(200, overview())
+        if self.path.startswith("/api/hf/"):      # New experiment form: a dataset's data files, or one file's columns
+            from laser_engine import hf_dataset
+            q = {k: v[0] for k, v in parse_qs(self.path.split("?", 1)[-1]).items()}
+            try:
+                if self.path.startswith("/api/hf/files"):
+                    return self._send(200, {"files": hf_dataset.data_files(q["repo"])})
+                return self._send(200, hf_dataset.columns(q["repo"], q["file"]))
+            except Exception as e:  # noqa: BLE001 (unknown repo, gated without a token, unreadable file)
+                kind = type(e).__name__
+                msg = ("this dataset is gated: accept its terms on Hugging Face, then save a token under Configure env" if "Gated" in kind
+                       else "no such dataset on Hugging Face (check the id, or save a token if it is private)" if "NotFound" in kind
+                       else f"{kind}: {str(e).splitlines()[0][:200]}")
+                return self._send(400, {"error": msg})
         if self.path.startswith("/api/source/"):
             f = ROOT / "experiments" / self.path[len("/api/source/"):] / "experiment.py"
             ok = f.parent.parent == ROOT / "experiments" and f.exists()
             return self._send(200 if ok else 404, {"source": f.read_text()} if ok else {"error": "not found"})
-        if self.path.startswith("/api/notebook/"):      # the experiment as a notebook to run anywhere: the notebook plus the two code zips it asks you to upload
+        if self.path.startswith("/api/notebook/"):      # the experiment as a notebook to run anywhere, plus the two code zips it asks for
             name, _, query = self.path[len("/api/notebook/"):].partition("?")
             hf_repo = parse_qs(query).get("hf_repo", [""])[0]
             if name not in {p.parent.name for p in (ROOT / "experiments").glob("*/experiment.py")}:
@@ -119,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
             return self._send(200, buf.getvalue(), "application/zip", {"Content-Disposition": f'attachment; filename="{name}_notebook.zip"'})
-        if self.path.startswith("/api/reference/"):      # the notebook of the author's run, shipped in the experiment folder
+        if self.path.startswith("/api/reference/"):      # the author's run notebook, from the experiment folder
             name = self.path[len("/api/reference/"):].split("?")[0]
             f = ROOT / "experiments" / name / "notebook.ipynb"
             if f.parent.parent != ROOT / "experiments" or not f.exists():
@@ -128,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/env":
             from laser_engine import credentials
             return self._send(200, credentials.status())
-        if self.path.startswith("/api/colab/runs/"):      # Colab runs of one experiment with their latest progress
+        if self.path.startswith("/api/colab/runs/"):      # an experiment's Colab runs and their latest progress
             from laser_engine import colab
             return self._send(200, {"runs": colab.jobs(self.path.rsplit("/", 1)[1])[:5]})
         self._send(200, (ROOT / "ui" / "index.html").read_bytes(), "text/html; charset=utf-8")
@@ -140,9 +154,10 @@ class Handler(BaseHTTPRequestHandler):
                 sys.path.insert(0, str(ROOT))
                 from run import scaffold
                 folder = scaffold(body["name"], body["stages"], body["model"], body.get("description", "describe the experiment"),
-                                  body.get("dataset", "openai/gsm8k"), body.get("files", "main/train-00000-of-00001.parquet"), body.get("prompt_col", "question"), body.get("answer_col", "answer"))
+                                  body.get("dataset", "openai/gsm8k"), body.get("files", "main/train-00000-of-00001.parquet"), body.get("prompt_col", "question"), body.get("answer_col", "answer"),
+                                  body.get("chosen_col") or None, body.get("rejected_col") or None)
                 return self._send(200, {"created": str(folder.relative_to(ROOT))})
-            if self.path == "/api/save":     # edit experiments/<name>/experiment.py; the old file is kept as experiment.py.bak
+            if self.path == "/api/save":     # edit experiments/<name>/experiment.py; old file kept as experiment.py.bak
                 name = body["name"]
                 f = ROOT / "experiments" / name / "experiment.py"
                 if name not in {p.parent.name for p in (ROOT / "experiments").glob("*/experiment.py")}:
@@ -163,14 +178,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not body.get("smoke") and not (body.get("hf_repo") or _saved_repo(name)):
                     return self._send(400, {"error": "enter your Hugging Face repo (owner/name) first"})
                 return self._send(200, colab.start(name, bool(body.get("smoke")), _repo_override(body.get("hf_repo") or _saved_repo(name))))
-            if self.path == "/api/hf-repo":      # remember the user's own repo for an experiment, on this machine
+            if self.path == "/api/hf-repo":      # remember the user's repo for an experiment, on this machine
                 import re
                 if not re.match(r"^[\w.-]+/[\w.-]+$", body.get("hf_repo", "")):
                     return self._send(400, {"error": "a Hugging Face repo is owner/name"})
                 from laser_engine import credentials
                 credentials.save_repo(body["name"], body["hf_repo"])
                 return self._send(200, {"saved": body["hf_repo"]})
-            if self.path == "/api/env":      # save tokens; empty fields keep their stored value
+            if self.path == "/api/env":      # save tokens; empty fields keep the stored value
                 from laser_engine import credentials
                 fields = {"hf_token": body.get("hf_token", "")}
                 credentials.save(**fields)

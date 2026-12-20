@@ -48,6 +48,7 @@ Interfaces: laser/rewards/__init__.py (reward) and laser/evals/__init__.py (eval
 import re
 
 PROMPT_COLUMN, ANSWER_COLUMN = "__PROMPT_COL__", "__ANSWER_COL__"
+CHOSEN_COLUMN, REJECTED_COLUMN = "__CHOSEN_COL__", "__REJECTED_COL__"      # DPO stages: the preferred and the rejected response ("" = no DPO)
 
 
 def final_answer(text):
@@ -58,9 +59,13 @@ def final_answer(text):
 
 
 def to_record(row):
-    """One dataset row -> a laser record: prompt (model input), response (the SFT target), meta (what the reward checks)."""
+    """One dataset row -> a laser record: prompt (model input), response (the SFT target), meta (what the reward checks),
+    and for DPO chosen / rejected."""
     answer = str(row[ANSWER_COLUMN])
-    return {"prompt": f"{row[PROMPT_COLUMN]}\\n", "response": answer, "meta": {"answer": final_answer(answer)}}
+    record = {"prompt": f"{row[PROMPT_COLUMN]}\\n", "response": answer, "meta": {"answer": final_answer(answer)}}
+    if CHOSEN_COLUMN:
+        record["chosen"], record["rejected"] = str(row[CHOSEN_COLUMN]), str(row[REJECTED_COLUMN])
+    return record
 
 
 def reward(record, response):
@@ -81,13 +86,18 @@ def _fill(template, **values):
     return template
 
 
-def scaffold(name, stages, model, description, dataset="openai/gsm8k", files="main/train-00000-of-00001.parquet", prompt_col="question", answer_col="answer"):
+def scaffold(name, stages, model, description, dataset="openai/gsm8k", files="main/train-00000-of-00001.parquet", prompt_col="question", answer_col="answer",
+             chosen_col=None, rejected_col=None):
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
         raise SystemExit("experiment name: lowercase letters, digits, underscores")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", model) or not re.fullmatch(r"[\w.-]+/[\w.-]+", dataset):
         raise SystemExit("model and dataset must be Hugging Face ids like owner/name")
     if not all(re.fullmatch(r"\w+", c or "") for c in (prompt_col, answer_col)):
         raise SystemExit("prompt and answer columns: the dataset's column names (letters, digits, underscores)")
+    if "dpo" in stages and not (chosen_col and rejected_col):
+        raise SystemExit("a dpo stage needs the dataset's chosen and rejected response columns (--chosen-column, --rejected-column)")
+    if not all(re.fullmatch(r"\w+", c) for c in (chosen_col, rejected_col) if c):
+        raise SystemExit("chosen and rejected columns: the dataset's column names (letters, digits, underscores)")
     folder = ROOT / "experiments" / name
     if folder.exists():
         raise SystemExit(f"{folder} already exists")
@@ -97,7 +107,8 @@ def scaffold(name, stages, model, description, dataset="openai/gsm8k", files="ma
         lines.append(STAGE.format(name=f"{m}{i + 1 if stages.count(m) > 1 else ''}", method=m, extra=extra))
     folder.mkdir(parents=True)
     (folder / "eval").mkdir()
-    (folder / "eval" / "scoring.py").write_text(_fill(SCORING, name=name, prompt_col=prompt_col, answer_col=answer_col))
+    (folder / "eval" / "scoring.py").write_text(_fill(SCORING, name=name, prompt_col=prompt_col, answer_col=answer_col,
+                                                                    chosen_col=chosen_col or "", rejected_col=rejected_col or ""))
     (folder / "experiment.py").write_text(_fill(TEMPLATE, name=name, description=description, model=model, dataset=dataset,
                                                 files=repr(files), stages="\n".join(lines)))
     return folder
@@ -115,6 +126,8 @@ def main():
     n.add_argument("--files", default="main/train-00000-of-00001.parquet", help="file inside the dataset repo")
     n.add_argument("--prompt-column", default="question", help="dataset column with the model input (written into eval/scoring.py)")
     n.add_argument("--answer-column", default="answer", help="dataset column with the target answer (written into eval/scoring.py)")
+    n.add_argument("--chosen-column", help="dataset column with the preferred response (needed by a dpo stage)")
+    n.add_argument("--rejected-column", help="dataset column with the rejected response (needed by a dpo stage)")
     n.add_argument("--description", default="describe the experiment")
     cli.add_commands(sub)      # run, list, compare: they live in the laser package
     k = sub.add_parser("colab", help="run an experiment on Google Colab")
@@ -133,7 +146,8 @@ def main():
         from ui.server import serve
         return serve(args.port)
     if args.cmd == "new":
-        print("created", scaffold(args.name, args.stages.split(","), args.model, args.description, args.dataset, args.files, args.prompt_column, args.answer_column))
+        print("created", scaffold(args.name, args.stages.split(","), args.model, args.description, args.dataset, args.files, args.prompt_column, args.answer_column,
+                                       args.chosen_column, args.rejected_column))
         return
     if args.cmd == "colab":
         from laser_engine import colab

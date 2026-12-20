@@ -2,7 +2,11 @@
 from ..registry import register_metric
 
 
-@register_metric("token_usage")
+@register_metric("token_usage", docs={
+    "avg_tokens": "Average answer length, in tokens.",
+    "truncation_rate": "Share of answers cut off at the length limit.",
+    "tokens_*": "Average answer length on this benchmark, in tokens.",
+    "compression_ratio": "Answer length relative to the base model (below 1 means shorter)."})
 def token_usage(records, responses, ctx):
     """avg_tokens: mean generated tokens per response. truncation_rate: share of responses that hit their cap.
     tokens_<benchmark>: mean per benchmark, when the eval set is a list of benchmarks.

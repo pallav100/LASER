@@ -35,6 +35,9 @@ assert reg.get(g) is g, "a function is used as it is"
 refused(lambda: reg.get("b"), ["unknown thing 'b'", "Available: ['a']"], KeyError)
 assert REWARDS.names() == [] or all(not n.startswith("math_exact") for n in REWARDS.names()), "laser ships no rewards"
 assert {"reward_mean"} <= set(EVALUATORS.names()) and "token_usage" in METRICS.names()
+docs = {**EVALUATORS.meta["reward_mean"]["docs"], **METRICS.meta["token_usage"]["docs"]}
+assert {"reward_mean", "accuracy", "acc_*", "avg_tokens", "truncation_rate", "tokens_*", "compression_ratio"} <= set(docs), "built-ins define every metric they emit"
+assert all(isinstance(v, str) and 0 < len(v) <= 120 for v in docs.values()), "docs are one-liners"
 print("registry OK")
 
 # ---- datasets ---------------------------------------------------------------------------------------------------
@@ -155,6 +158,30 @@ bad = make_exp(overrides={"advantages": lambda *a: None})
 refused(lambda: runner.run_experiment(bad, run_id="r5", skip_eval=True), ["cannot override"])
 refused(lambda: Experiment(name="x", base_model="a/b", stages=[Stage("base", "stub")], eval=make_exp().eval), ["not 'base'"], ValueError)
 refused(lambda: Experiment(name="x", base_model="a/b", stages=[Stage("s", "stub"), Stage("s", "stub")], eval=make_exp().eval), ["unique"], ValueError)
-shutil.rmtree(tmp)
 print("runner OK")
+
+# ---- a stage stops before training when it lacks what its method needs (METHODS meta `needs`) ------------------------------
+trained = []
+
+
+@register_method("stub_needs", defaults={}, needs=["prompt", "reward", "chosen"])
+def stub_needs(ctx):
+    trained.append(ctx)
+    Path(ctx.out_dir).mkdir(parents=True)
+    return {"history": []}
+
+
+with_chosen = lambda r: {**fmt(r), "chosen": "c"} if fmt(r) else None
+needs_exp = lambda **kw: Experiment(name="needs", base_model="test/base", stages=[Stage("s", "stub_needs", **kw)],
+                                    eval=EvalSpec(DatasetSpec("o/e", "x.jsonl", format=fmt, limit=2), "reward_mean", dict(reward=exact)))
+data, data_chosen = DatasetSpec("o/d", "x.jsonl", format=fmt), DatasetSpec("o/d", "x.jsonl", format=with_chosen)
+refused(lambda: runner.run_experiment(needs_exp(dataset=data_chosen), run_id="n1"), ["trains against a reward", "Stage(reward=...)"])
+refused(lambda: runner.run_experiment(needs_exp(dataset=data, reward=exact), run_id="n2"), ["missing ['chosen']"])
+refused(lambda: runner.run_experiment(needs_exp(reward=exact), run_id="n3"), ["needs training records"])
+assert not trained, "nothing trains when a need is missing"
+runner.run_experiment(needs_exp(dataset=data_chosen, reward=exact), run_id="n4")
+assert len(trained) == 1 and all("chosen" in r for r in trained[0].records), "with every need met the stage trains"
+runner.run_experiment(make_exp(), run_id="n5")      # methods without `needs` are not checked
+shutil.rmtree(tmp)
+print("needs OK")
 print("ALL OK")

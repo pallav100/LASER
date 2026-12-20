@@ -47,8 +47,10 @@ experiment = Experiment(
     requirements=["math-verify[antlr4_13_2]"],
     stages=[
         Stage("lp", "grpo_lp", title="GRPO + length penalty", dataset=deepmath, reward="math_verify", start_from="base",
+              description="GRPO with a length penalty on the correct answers of every group.",
               params={**COMMON, "lp_alpha": 0.2}, before=screen),
         Stage("grpo_lambda", "grpo_lambda", title="GRPO-λ", dataset=deepmath, reward="math_verify", start_from="base",
+              description="GRPO with the length penalty only on the top-λ groups of each batch.",
               params={**COMMON, "lp_alpha": 0.2, "lam": 0.2}, before=screen),
     ],
     eval=EvalSpec(dataset=benchmarks, evaluator="reward_mean", params=dict(reward="math_verify"),
