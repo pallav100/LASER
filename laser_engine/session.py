@@ -1,16 +1,14 @@
 """Run an experiment on Colab by driving a notebook through the Colab MCP server, with no AI in the loop.
 
-Fixed sequence, each one a numbered step shown in the UI. Once the connection is up, every cell of the run (setup, poll,
-result download) is added to the notebook first, so the whole plan is visible, and only then are they executed in order:
+Fixed sequence of numbered steps shown in the UI. All cells are added first, so the plan is visible, then run in order:
   connect -> setup cells (plan, GPU check, install, tokens, laser, experiment) -> one step per phase (start it, poll every
   POLL_SECONDS until it exits) -> download results
-A failed step does not end the run. The run is "paused" and keeps watching the notebook:
-  - while a cell is running (the notebook is busy) it does nothing;
-  - when the notebook is idle it looks at the failed cell: if you fixed it and it now ran clean, the run continues from the next
-    step; if it is still failing, the app re-runs that cell (a few times), then waits for you.
-resume(run_id) does the same after a failure that ended the session: it reconnects, checks what already exists on the Colab VM,
-skips what is valid, refreshes the experiment code and continues (finished stages are skipped by the framework itself).
-The only human steps: approve the connection in the browser tab the server opens, and choose a GPU runtime.
+A failed step pauses the run, which keeps watching the notebook:
+  - while a cell is running it waits;
+  - when idle: if you fixed the failed cell and it ran clean, it continues; otherwise it re-runs the cell a few times, then waits for you.
+resume(run_id) does the same after the session ended: reconnect, keep what is valid on the VM, refresh the code, continue
+(the framework skips finished stages).
+Human steps: approve the connection in the browser tab, and choose a GPU runtime.
 """
 import asyncio
 import base64
@@ -32,12 +30,12 @@ from . import credentials, notebook
 JOBS = ROOT / "jobs"
 SERVER = shlex.split(os.environ.get("LASER_COLAB_MCP", "uvx git+https://github.com/googlecolab/colab-mcp"))
 POLL_SECONDS = 30
-CONNECT_WAIT = 600          # seconds you have to approve the connection in the browser
-IDLE_CHECK = 20             # a trivial cell that does not answer within this long means the notebook is busy
-RETRIES = 3                 # quick automatic re-runs of a failed cell; after that it retries every 4th check
+CONNECT_WAIT = 600          # seconds to approve the connection in the browser
+IDLE_CHECK = 20             # a trivial cell slower than this means the notebook is busy
+RETRIES = 3                 # quick re-runs of a failed cell, then every 4th check
 PAUSE_LIMIT = 6 * 3600      # give up on a paused run after this long
 ACTIVE = {"job": None}
-TRANSIENT = ("set tokens", "upload code")      # cells removed from the notebook once they have run
+TRANSIENT = ("set tokens", "upload code")      # cells removed once they have run
 
 
 class StepError(Exception):
@@ -85,7 +83,7 @@ class Job:
 def list_jobs(experiment=None):
     jobs = [json.loads(p.read_text()) for p in JOBS.glob("*.json")] if JOBS.exists() else []
     jobs = [j for j in jobs if experiment in (None, j["experiment"])]
-    for j in jobs:      # a job file that stopped updating while unfinished belongs to a stopped app
+    for j in jobs:      # an unfinished job that is not active belongs to a stopped app
         if j["state"] not in ("succeeded", "failed") and not (ACTIVE["job"] and ACTIVE["job"].s["run_id"] == j["run_id"]):
             j["state"], j["message"] = "failed", "the app stopped while this run was in progress: start the run again"
     return sorted(jobs, key=lambda j: -j["created"])
@@ -110,7 +108,7 @@ class Colab:
             return text
 
     async def run_cell(self, cell_id):
-        """Run a cell; returns its printed text, or raises StepError with the cell's own exception message."""
+        """Run a cell; return its printed text, or raise StepError with its exception."""
         out = (await self.call("run_code_cell", {"cellId": cell_id})).get("outputs", [])
         err = _error_of(out)
         if err:
@@ -122,8 +120,7 @@ class Colab:
         return (await self.call("add_code_cell", {"cellIndex": n, "language": "python", "code": code}))["newCellId"]
 
     async def add_text(self, text):
-        """A text (markdown) cell at the end of the notebook. The argument names come from the server's own tool description, since the
-        notebook side defines them. Returns the cell id, or None if this notebook offers no text cells (then the notebook has code cells only)."""
+        """Append a markdown cell; argument names come from the server's tool schema. Returns the cell id, or None without text cells."""
         tool = {t.name: t for t in (await self.s.list_tools()).tools}.get("add_text_cell")
         if tool is None:
             return None
@@ -138,11 +135,11 @@ class Colab:
             if c:
                 try:
                     await self.call("delete_cell", {"cellId": c})
-                except Exception:  # noqa: BLE001 - a cell that is already gone is fine
+                except Exception:  # noqa: BLE001 - already gone is fine
                     pass
 
     async def cell_status(self, cell_id):
-        """'clean' (ran without error), 'error', or 'empty' (never ran) for one cell, from the notebook itself."""
+        """A cell's state in the notebook: 'clean', 'error' or 'empty' (never ran)."""
         for c in (await self.call("get_cells", {"includeOutputs": True})).get("cells", []):
             if c.get("id") == cell_id:
                 out = c.get("outputs") or []
@@ -150,7 +147,7 @@ class Colab:
         return "empty"
 
     async def idle(self):
-        """False while a cell is running: a trivial cell queues behind it and does not answer in time."""
+        """False while a cell is running: a trivial cell queues behind it and times out."""
         if self.probe is None:
             self.probe = await self.add_cell(notebook.IDLE, "idle-check")
         try:
@@ -179,8 +176,7 @@ async def connect(colab, job):
 
 
 async def run_step(colab, job, i, name, code, cell=None, holder=None):
-    """Run one setup cell (already in the notebook as `cell`). On failure: pause, stay quiet while the notebook is busy,
-    continue if you fixed the cell, otherwise re-run it. Returns the cell id."""
+    """Run one setup cell. On failure: pause, wait while busy, continue if you fixed it, else re-run it. Returns the cell id."""
     job.mark(i, "running")
     attempts, cycle, started = 0, 0, time.time()
     while True:
@@ -191,37 +187,37 @@ async def run_step(colab, job, i, name, code, cell=None, holder=None):
             job.update(state="preparing", message=f"step {i + 1}: {name}", error=None)
             cell = cell or await colab.add_cell(code, f"{i + 1}-{name}")
             if holder is not None:
-                holder["cell"] = cell      # so the caller can remove it even if the step fails
+                holder["cell"] = cell      # lets the caller remove it even on failure
             await colab.run_cell(cell)
             job.mark(i, "done")
             return cell
         except StepError as e:
             job.update(state="paused", message=f"step {i + 1} ({name}) failed: waiting for the notebook to be fixed",
                        error={"cell": i + 1, "step": name, "stage": None, "message": str(e)})
-        while True:      # paused: watch the notebook, act only when it is idle
+        while True:      # paused: act only when the notebook is idle
             if time.time() - started > PAUSE_LIMIT:
                 raise StepError(f"step {name} was not fixed in time: {job.s['error']['message']}")
             await asyncio.sleep(POLL_SECONDS)
             if not await colab.idle():
                 job.update(message=f"notebook busy: a cell is running, waiting (step {i + 1}, {name})")
                 continue
-            if await colab.cell_status(cell) == "clean":      # you fixed it and re-ran the cell
+            if await colab.cell_status(cell) == "clean":      # you fixed and re-ran it
                 job.mark(i, "done")
                 job.update(error=None)
                 return cell
             cycle += 1
             if attempts < RETRIES or cycle % 4 == 0:
                 attempts += 1
-                break      # re-run the failed cell ourselves (you may have fixed the runtime)
+                break      # re-run it (you may have fixed the runtime)
             job.update(message=f"step {i + 1} ({name}) still failing: waiting for you to fix it in the notebook")
 
 
 async def watch(colab, job, poll_cell):
-    """Poll one phase's background process until it exits; returns the last poll result."""
+    """Poll a phase's background process until it exits; return the last poll."""
     missing = 0
     while True:
         await asyncio.sleep(POLL_SECONDS)
-        try:      # the poll cell doubles as the busy check: it does not answer while another cell runs
+        try:      # the poll cell is also the busy check
             p = json.loads(await asyncio.wait_for(colab.run_cell(poll_cell), IDLE_CHECK))
         except asyncio.TimeoutError:
             job.update(message="notebook busy: a cell is running, waiting")
@@ -239,7 +235,7 @@ async def watch(colab, job, poll_cell):
 
 
 def _progress(job, tail, previous):
-    """Basic progress from the framework's own log lines: which stage, and whether it is training or evaluated."""
+    """Stage and phase (training or evaluated) from the framework's log lines."""
     events = [(m.start(), "train", m.group(1)) for m in re.finditer(r"stage '([^']+)' \(", tail)]
     events += [(m.start(), "skip", m.group(1)) for m in re.finditer(r"stage '([^']+)' already done", tail)]
     events += [(m.start(), "eval", m.group(1)) for m in re.finditer(r"eval '([^']+)':", tail)]
@@ -274,7 +270,7 @@ async def fetch_results(colab, experiment, run_id, pack_cell, chunk_cell):
     prefix = f"{experiment}/{run_id}/"
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         for m in z.namelist():
-            if m.startswith(prefix) and ".." not in m.split("/"):      # only this run's folder, no path tricks
+            if m.startswith(prefix) and ".." not in m.split("/"):      # this run's folder only, no path tricks
                 dest = RUNS_DIR / m
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(z.read(m))
@@ -285,9 +281,9 @@ async def _run(job, experiment, run_id, smoke, overrides, stages_arg, resume=Fal
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
     try:
-        blocks = notebook.plan_blocks(experiment, run_id, smoke, overrides, stages_arg, credentials.get("hf_token"))      # the code zips are built here, from this machine, right now
+        blocks = notebook.plan_blocks(experiment, run_id, smoke, overrides, stages_arg, credentials.get("hf_token"))      # builds the code zips from this machine now
         items = [b for b in blocks if b["kind"] != "text"]
-    except SystemExit as e:      # e.g. a missing experiment: say so in the UI instead of dying in this thread
+    except SystemExit as e:      # e.g. a missing experiment: report it in the UI
         job.fail("prepare", str(e))
         ACTIVE["job"] = None
         return
@@ -304,25 +300,25 @@ async def _run(job, experiment, run_id, smoke, overrides, stages_arg, resume=Fal
                 await connect(colab, job)
                 job.mark(0, "done")
                 have = {}
-                if resume:      # what is still valid on the Colab VM (it is gone if the runtime was reset)
+                if resume:      # what is still valid on the VM (gone after a runtime reset)
                     probe = await colab.add_cell(notebook.state_code())
                     have = json.loads(await colab.run_cell(probe))
                     await colab.drop(probe)
-                skip = {"install dependencies": have.get("deps"), "set tokens": have.get("token")}   # the code is always pulled again
-                # 1. the notebook is laid out first, exactly as notebook.layout() describes it: text cells and code cells in reading order
+                skip = {"install dependencies": have.get("deps"), "set tokens": have.get("token")}   # code is always re-sent
+                # 1. lay out the notebook as notebook.layout() describes, in reading order
                 current = "prepare notebook"
                 job.update(state="preparing", message="laying out the notebook")
-                extra = []      # cells that only exist while they are needed: removed in the end, whatever happens
+                extra = []      # temporary cells, always removed at the end
                 ok = True
                 try:
                     for b in blocks:
                         if b["kind"] == "text":
                             await colab.add_text(b["text"])
-                        elif b.get("transient"):      # added just before it runs and removed right after: the upload cell holds the code as text
+                        elif b.get("transient"):      # added just before it runs, removed right after
                             b["cell"] = None
                         else:
                             b["cell"] = await colab.add_cell(b["code"])
-                    # 2. then the code cells run in order; a phase is a background thread of the kernel: start it, then watch it until it ends
+                    # 2. run the code cells in order; a phase runs in a kernel thread: start it, watch it to the end
                     last = None
                     for i, it in enumerate(items, start=1):
                         current = it["name"]
@@ -330,7 +326,7 @@ async def _run(job, experiment, run_id, smoke, overrides, stages_arg, resume=Fal
                             job.mark(i, "done")
                         else:
                             await run_step(colab, job, i, it["name"], it["code"], it["cell"], holder=it)
-                        if it.get("transient") and it.get("cell"):      # do not leave the tokens, or the uploaded code, in the notebook
+                        if it.get("transient") and it.get("cell"):      # leave no tokens or uploaded code behind
                             await colab.drop(it["cell"])
                             it["cell"] = None
                         if it["kind"] == "phase":
@@ -355,14 +351,14 @@ async def _run(job, experiment, run_id, smoke, overrides, stages_arg, resume=Fal
                     extra += [pack, chunk]
                     n = await fetch_results(colab, experiment, run_id, pack, chunk)
                     job.mark(download, "done")
-                finally:      # the finished notebook holds only its layout: no tokens, no uploaded code, no progress or transfer cells
+                finally:      # the finished notebook keeps only its layout
                     await colab.drop(colab.probe, *extra, *[b.get("cell") for b in items if b.get("transient")])
                 if ok:
                     job.update(state="succeeded", message=f"done: {n} result files in training_runs/{experiment}/{run_id}")
                 else:
                     job.update(state="failed", message=f"failed (partial results, {n} files, in training_runs/{experiment}/{run_id}); fix it and start the run again")
-    except BaseException as e:      # noqa: BLE001 - report anything, including a missing uvx or mcp package
-        while getattr(e, "exceptions", None):      # unwrap ExceptionGroup from the MCP client's task group
+    except BaseException as e:      # noqa: BLE001 - report anything, e.g. missing uvx or mcp
+        while getattr(e, "exceptions", None):      # unwrap the MCP client's ExceptionGroup
             e = e.exceptions[0]
         msg = str(e) or type(e).__name__
         if isinstance(e, FileNotFoundError):
@@ -392,7 +388,7 @@ def _stage_names(experiment):
 
 
 def start(experiment, smoke=False, overrides=(), run_id=None, stages=None, wait=False) -> dict:
-    """Start a Colab run in the background (or block until it ends with wait=True). One run at a time."""
+    """Start a Colab run in the background (wait=True blocks). One run at a time."""
     if ACTIVE["job"]:
         raise RuntimeError(f"run {ACTIVE['job'].s['run_id']} is still in progress; one Colab session at a time")
     if not (ROOT / "experiments" / experiment / "experiment.py").exists():
@@ -404,7 +400,7 @@ def start(experiment, smoke=False, overrides=(), run_id=None, stages=None, wait=
 
 
 def resume(run_id, wait=False) -> dict:
-    """Continue a run that failed or whose session ended: reconnect, keep what is valid on the VM, refresh the code, go on."""
+    """Continue a failed run: reconnect, keep what is valid on the VM, refresh the code, go on."""
     if ACTIVE["job"]:
         raise RuntimeError(f"run {ACTIVE['job'].s['run_id']} is still in progress; one Colab session at a time")
     old = next((j for j in list_jobs() if j["run_id"] == run_id), None)
