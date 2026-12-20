@@ -12,18 +12,15 @@
 
 </div>
 
-LASER is a research study on efficient post-training of language models with reinforcement learning.
-
-It holds small, reproducible experiments: fine-tuning, RL with verifiable rewards, benchmarking.
-
-All of them run on modest, low-budget hardware.
+LASER is a research study evolved into a framework on aligning open-weight models using state of the art reinforcement learning. It holds small, reproducible post training recipes that run on modest, low-budget hardware and make model perform better at targeted tasks.
 
 ## 🎯 Purpose
 
-- 🧭 Can a 1.5B model follow compositional instructions after LoRA SFT and GRPO?
-- ✂️ Can a reasoning model shorten its chains of thought without losing accuracy?
-- 💸 How much of the RL gain survives a single commodity GPU?
-- 📊 Every claim ships with its settings, statistics and limitations.
+- 🔬 To identify training bottlenecks on single GPU and make verifiable tweaks to the RL loop including reward models, pre-filtering training samples, and custom evals to get most out of a training budget.
+- 🧭 Can a 1.5B parameter model follow deep formatting instructions after performing LoRA with Supervised Fine-Tuning and GRPO?
+- ✂️ Can a reasoning model shorten its chains of thought without losing accuracy on Math problems?
+- 📉 How much does RL add, and when does reward shaping make training collapse?
+- 📊 To ship every claim with its settings, statistics and limitations.
 
 ## 🏛️ Architecture
 
@@ -31,84 +28,55 @@ All of them run on modest, low-budget hardware.
 
 ## 🧪 Experiments performed
 
-| | Experiment | Model | Hardware | Training cost | Question |
-|---|---|---|---|---|---|
-| 1️⃣ | [Instruction following](experiments/ifeval_lora_grpo/EXPERIMENT_README.md) | Qwen2.5-1.5B | T4 | $2.5 | How far do LoRA SFT and GRPO go on IFEval? |
-| 2️⃣ | [Efficient math reasoning](experiments/deepmath_grpo_lambda/EXPERIMENT_README.md) | Qwen3-1.7B | A100 | $8 | Does a length penalty shorten reasoning without accuracy collapse? |
+| | Experiment | Model | Hardware | Training cost | Benchmark | Question |
+|---|---|---|---|---|---|---|
+| 1️⃣ | [Instruction following in reponse](experiments/ifeval_lora_grpo/EXPERIMENT_README.md) | Qwen2.5-1.5B | T4 | $2.5 | [IFEval](https://huggingface.co/datasets/google/IFEval) | How far do LoRA SFT and GRPO go on IFEval? |
+| 2️⃣ | [Efficient math reasoning](experiments/deepmath_grpo_lambda/EXPERIMENT_README.md) | Qwen3-1.7B | A100 | $8 | [MATH-500](https://huggingface.co/datasets/HuggingFaceH4/MATH-500), [AIME 2024](https://huggingface.co/datasets/HuggingFaceH4/aime_2024) | Does a length penalty shorten reasoning without accuracy collapse? |
 
 ---
 
 ### 1️⃣ Instruction following on IFEval
 
-**Goal:** train a base model to satisfy verifiable constraints (length, format, keywords, casing).
+**Goal:** train a base model to satisfy verifiable constraints (length, format, keywords, casing) and benchmark on google's IfEval dataset.
 
-`Qwen2.5-1.5B` ➜ `LoRA SFT` ➜ `GRPO` ➜ `IFEval (541 prompts)`
+`Qwen2.5-1.5B (base)` ➜ `LoRA SFT` ➜ `GRPO` ➜ `Benchmark on IFEval`
 
-| Strict / loose, % | Base | + LoRA SFT | + GRPO |
-|---|---|---|---|
-| Prompt-level | 22.0 / 24.0 | 35.7 / 39.4 | **39.4 / 45.7** |
-| Instruction-level | 31.9 / 33.8 | 48.2 / 52.0 | **52.5 / 57.4** |
-| 3 instruction kinds in one prompt | 0.0 | 6.4 | **17.0** |
+**Design decisions made**
+- 🧠 **Warm-up using SFT before RL:** the SFT adapter gave a stable reference policy for the KL penalty during the GRPO run.
+- ✅ **A rule-based checker instead of an LLM judge:** the regex checker gives exact, reproducible scores. A judge adds noise, length and style bias, drift, and quirks the policy can learn to exploit.
+- 🗑️ **Dynamic sampling:** Prompts whose samples all score the same carry no gradient. They are dropped and refilled.
 
-**Novel decisions made**
-
-- ✅ **Rule-based reward.** Google's IFEval checker is both the reward and the benchmark. No judge model.
-- 🎚️ **Blend reward.** Half credit for the share of instructions followed, half for following all of them.
-- 🗑️ **Dynamic sampling.** Prompts whose samples all score the same carry no gradient. They are dropped and refilled.
-- 📉 **Compositional decay.** A new metric: accuracy as a function of the number of stacked constraints.
-- 🧠 **Adapter-disabled reference.** The KL reference is the base weights with the LoRA adapter off. No second model.
-- 💾 **Fits a T4.** Peak GPU memory of the GRPO run was about 11.5 GB.
-
-**Findings and limitations**
-
-- LoRA SFT gives most of the gain (+13.7 points strict).
-- GRPO adds +3.7 strict (borderline, p = 0.085) and +6.3 loose (p = 0.004).
-- The gain grows with prompt complexity. The 3-kind bucket has only 47 prompts.
-- One seed and one 80-step run.
+For benchmarking results and more findings, check out the [experiment details](experiments/ifeval_lora_grpo/EXPERIMENT_README.md#5-results).
 
 ---
 
 ### 2️⃣ Efficient reasoning on DeepMath
 
-**Goal:** reduce overthinking in reasoning models.
+**Goal:** Make a reasoning model better at solving math problems but prevent overthinking to balance accuracy with token usage.
 
 Reproduces [arXiv 2505.18086](https://arxiv.org/abs/2505.18086) at small scale.
 
-`Qwen3-1.7B` ➜ `GRPO + length penalty` or `GRPO-λ` ➜ `MATH-500 + AIME 2024`
-
-**First result: length penalty on every group (40 steps)**
-
-| MATH-500 | Accuracy | Avg tokens | Hit the 4,096 cap |
-|---|---|---|---|
-| Base | 0.562 | 3,170 | 43.6% |
-| After training | **0.808** | **1,529** | **7.6%** |
+`Qwen3-1.7B (base)` ➜ `GRPO with length penalty` vs `GRPO-λ` ➜ `MATH-500 + AIME 2024`
 
 **Novel decisions made**
 
-- 🔍 **Solvability pre-filter.** Keep prompts the base model solves at least once in four samples.
-- 🎯 **Difficulty-balanced set.** 3,000 prompts screened, 793 usable, 640 used.
-- 🧮 **Batch-level reward shaping.** GRPO-λ applies the length penalty only to the top-λ groups of each batch.
-- 📏 **Length as a first-class metric.** Tokens and truncation rate are reported per benchmark, each with its own cap.
-- 🤗 **Full provenance.** Every checkpoint and evaluation goes to one Hugging Face repo.
+- 🎯 **Pre-filter training set:** 3,000 prompts screened, 793 usable identified that gives the best training signal for GRPO to prevent wasting rollouts that doesn't give any reward.
+- 🧩 **Chunked log-probs:** Full-vocabulary logits at 4,096 tokens ran out of memory. Computing them in 512-token slices cut peak memory about 4× with identical gradients.
+- ⚡  **fp8 KV cache for screening:** The pre-filter runs in its own vLLM worker with an fp8 KV cache (1.9× larger cache), screening 3,000 prompts in 113 min.
 
-**Findings and limitations**
-
-- The paper's accuracy collapse did **not** reproduce in 40 steps.
-- Most of the gain comes from finishing inside the token cap, not from better reasoning.
-- On the 280 problems both models finish: 63% fewer tokens for about 3 points of accuracy.
-- The GRPO-λ arm is implemented but not yet evaluated. That comparison is the open test.
+For benchmarking results and more findings, check out the [experiment details](experiments/deepmath_grpo_lambda/EXPERIMENT_README.md#5-results).
 
 ---
 
-## 🧠 State-of-the-art RL algorithms
+## 🧠 State-of-the-art RL algorithms supported
 
 | Method | What it is | Reference |
 |---|---|---|
+| `lora_sft` | LoRA supervised fine-tuning. The cold start before RL. | [LoRA](https://arxiv.org/abs/2106.09685) |
+| `dpo` | Direct preference optimisation on chosen and rejected pairs. | [arXiv 2305.18290](https://arxiv.org/abs/2305.18290) |
 | `grpo` | Group-relative policy optimisation. No critic. Advantages come from sampled groups. | [DeepSeekMath](https://arxiv.org/abs/2402.03300) |
 | `grpo_lp` | GRPO with a length penalty on every group. | [arXiv 2505.18086](https://arxiv.org/abs/2505.18086) |
 | `grpo_lambda` | GRPO-λ. The length penalty applies only to the top-λ groups of each batch. | [arXiv 2505.18086](https://arxiv.org/abs/2505.18086) |
-| `dpo` | Direct preference optimisation on chosen and rejected pairs. | [arXiv 2305.18290](https://arxiv.org/abs/2305.18290) |
-| `lora_sft` | LoRA supervised fine-tuning. The cold start before RL. | [LoRA](https://arxiv.org/abs/2106.09685) |
 
 - ⚡ Rollouts run on Hugging Face `generate` or on vLLM.
 - 🎚️ A reward-shaping hook adds new objectives without a new method.
