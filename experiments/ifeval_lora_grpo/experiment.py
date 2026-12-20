@@ -22,6 +22,7 @@ experiment = Experiment(
     hf_repo="pollis/Qwen-2.5_1.5B_Lora",      # checkpoints and evaluations of every stage; a run restores what is already there
     tags=["sft", "rl", "verifiable-reward", "instruction-following"],
     base_model="Qwen/Qwen2.5-1.5B",
+    requirements=["absl-py", "nltk", "langdetect", "immutabledict"],      # what Google's checker in eval/ifeval_scorer/ imports
     stages=[
         Stage("lora", "lora_sft", dataset=like_data, params=dict(epochs=2, lr=1e-4, rank=16, max_len=2048),
               push_to=None),                         # e.g. "your-hf-user/Qwen-2.5_1.5B_Lora" to upload the checkpoint

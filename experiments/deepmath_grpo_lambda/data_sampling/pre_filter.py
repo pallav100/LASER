@@ -94,7 +94,7 @@ def make_prefilter(samples=4, chunk=600, reward="math_verify", kv_cache_dtype="f
         setting = {"model": str(info["start_model"]), "samples": samples, "max_new_tokens": a["max_new_tokens"], **sampling}
         cache_file = Path(info["run_dir"]).parent / "prefilter.json"
         cache = {}
-        for repo in dict.fromkeys(r for r in (os.environ.get("HF_REPO"), PUBLISHED_REPO) if r):      # a fresh VM: your repo first, then the author's published screening
+        for repo in dict.fromkeys(r for r in (info.get("hf_repo"), PUBLISHED_REPO) if r):      # a fresh VM: your repo first, then the author's published screening
             if cache_file.exists():
                 break
             try:
@@ -175,8 +175,8 @@ def make_prefilter(samples=4, chunk=600, reward="math_verify", kv_cache_dtype="f
         out.write_text(json.dumps({"setting": setting, "need": need, "quota": {str(k): v for k, v in quota.items()},
                                    "selected_per_difficulty": {str(k): v for k, v in sorted(got.items())},
                                    "records": chosen}, default=str))
-        repo = os.environ.get("HF_REPO")
-        if repo and os.environ.get("HF_SAVE") == "1":
+        repo = info.get("hf_repo")
+        if repo and info.get("save_to_hf"):
             for f in (cache_file, out):      # raises (nothing is trained) if the upload fails
                 hub.push(repo, f, f"{PROGRESS}/{f.name}")
             log(f"pre-filter: filtered dataset ({len(chosen)} prompts) saved to {repo}/{PROGRESS}/{out.name}")

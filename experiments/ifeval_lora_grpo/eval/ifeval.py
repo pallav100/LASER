@@ -31,12 +31,27 @@ def _scorer_dir():
     return _SCORER_DIR
 
 
+@functools.cache
+def _nltk_data():
+    """The sentence splitter the checker uses, downloaded once if missing."""
+    import nltk
+    for pkg in ("punkt", "punkt_tab"):
+        try:
+            nltk.data.find(f"tokenizers/{pkg}")
+        except LookupError:
+            try:
+                nltk.download(pkg, quiet=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def load_lib():
     """The official modules import each other as `instruction_following_eval.<module>`; the experiment's folder is that package."""
     if "instruction_following_eval" not in sys.modules:
         pkg = types.ModuleType("instruction_following_eval")
         pkg.__path__ = [str(_scorer_dir())]
         sys.modules["instruction_following_eval"] = pkg
+    _nltk_data()
     from langdetect import DetectorFactory
     DetectorFactory.seed = 0      # the language checker is random otherwise
     from instruction_following_eval import evaluation_lib

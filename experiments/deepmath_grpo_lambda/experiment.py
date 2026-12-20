@@ -3,13 +3,12 @@
 One base model (Qwen3-1.7B, thinking mode), two arms trained with identical settings, evaluated on MATH-500 and AIME 2024:
   lp           length-penalty reward on every group                  (shortens, then collapses)
   grpo_lambda  length penalty only on the top-lambda groups of each batch, accuracy reward on the rest
-Design, choices and the engine changes it relies on: EXPERIMENT_README.md. Built for a single A100 (bf16).
+Design, choices and the engine changes it relies on: EXPERIMENT_README.md.
 """
 import random
 
 from laser import DatasetSpec, EvalSpec, Experiment, Stage
 from experiments.deepmath_grpo_lambda.eval import math_verify  # noqa: F401  (registers the math_verify reward and the chat formatters)
-from experiments.deepmath_grpo_lambda.eval.token_stats import token_stats
 from experiments.deepmath_grpo_lambda.data_sampling.pre_filter import make_prefilter
 
 
@@ -54,5 +53,5 @@ experiment = Experiment(
     ],
     eval=EvalSpec(dataset=benchmarks, evaluator="reward_mean", params=dict(reward="math_verify"),
                   max_new_tokens=4096, max_model_len=5120, before_training=True,      # the base model is scored too
-                  sampling=dict(temperature=0.6, top_p=0.95, top_k=20), metrics=[token_stats]),
+                  sampling=dict(temperature=0.6, top_p=0.95, top_k=20)),      # token usage (avg_tokens, truncation_rate, compression_ratio) is measured by laser in every evaluation
 )

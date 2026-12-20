@@ -84,6 +84,15 @@ All checkpoints are evaluated on the 541 prompts of IFEval with greedy decoding 
 
 ## 4. Design decisions
 
+**Novel decisions made**
+
+- ✅ **No judge model.** Google's rule-based checker is both the reward and the benchmark.
+- 🎚️ **Blend reward.** Half credit for the share of instructions followed, half for following all of them.
+- 🗑️ **No wasted rollouts.** Prompts where every sample scores the same are dropped and refilled.
+- 📉 **A new metric, compositional decay.** It shows how accuracy falls as constraints are stacked.
+- 🧠 **No second model.** The reference policy is the same weights with the LoRA adapter switched off.
+- 💾 **Fits a T4.** The GRPO run peaked at about 11.5 GB.
+
 ### Rule-based verifier instead of an LLM judge
 
 Evaluation and the RL reward both use **Google's official IFEval checker**, a deterministic, regex- and rule-based scorer, instead of an LLM-as-a-judge.

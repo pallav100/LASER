@@ -84,11 +84,43 @@ Evaluation: each model answers the same prompts with the same decoder. Paired ou
 
 ## 4. Design decisions
 
-- **Reward shaping as a general hook.** `grpo` takes `shape_rewards(rewards, lengths, params)`, applied before advantages. `grpo_lp` and `grpo_lambda` are registered methods built on it. It requires `dynamic_sampling=False`, because shaping is batch-wise.
+- **Reward shaping as a general hook.** `grpo` takes an optional `reward_shaping(rewards, lengths, params)`, applied before advantages. `grpo_lp` and `grpo_lambda` are generic laser methods built on it; this experiment only sets their params (`lp_alpha`, `lam`). It requires `dynamic_sampling=False`, because shaping is batch-wise.
 - **Pluggable rollouts.** `rollout="hf"` or `"vllm"`. The vLLM backend serves the base model with LoRA enabled and loads the current adapter after every optimizer step.
 - **LoRA, no KL.** The adapter state fits next to vLLM on one GPU. The paper reports no KL term, and `beta = 0` removes the reference forward pass.
-- **Length as a first-class metric.** Token statistics and truncation rate are reported per benchmark, each with its own cap.
+- **Length as a first-class metric.** laser's built-in `token_usage` reports mean tokens, truncation rate and compression ratio in every evaluation, per benchmark, each with its own cap.
 - **Solvability pre-filter.** Prompts the base model never solves give no gradient. Each candidate gets 4 base samples at the 4,096 cap, and a prompt survives if at least one scores non-zero.
+
+### Problems met during the runs and the fixes applied
+
+These came up on Colab while running this experiment on one A100 40 GB.
+
+**1. Out of memory in the backward pass.**
+- *Problem:* with 4,096-token completions and a micro-batch of 4, training stopped with `CUDA out of memory. Tried to allocate 5.95 GiB` while 26 GB was already allocated. The cause was the full `[batch, tokens, 151,936-vocab]` logits tensor in fp32, about 10 GB at that size.
+- *Stopgap:* micro-batch 1. It fit, but a step took about 330 s for 128 rollouts.
+- *Fix: chunked log-probs.* The model body returns hidden states; the LM head and log-softmax then run over 512-position slices, and each slice is recomputed in the backward pass instead of being kept (`laser/methods/grpo.py`, `LOGP_CHUNK = 512`).
+- *Measured:* values and gradients matched the old code on all 28 LoRA tensors. Peak memory at 2,560 tokens: micro-batch 2, 12.3 → 3.1 GiB; micro-batch 4, 24.5 → 6.1 GiB. Micro-batch 8 ran out of memory before and used 12.1 GiB after. Step time fell from about 330 s to about 140 s, though that run also changed the cap and micro-batch, so it is not a clean A/B. The final run uses micro-batch 4, so the update fits next to vLLM's share at 4,096 tokens.
+
+**2. Almost no learning signal from truncated responses.**
+- *Problem:* Qwen3's thinking mode writes long chains of thought. At a 2,560-token cap, 97–100% of responses were cut off, reward was 0.0–0.03 and 0–2 of 16 groups had any signal. At 4,096 with no filtering, reward was 0.08–0.21, only 3–7 of 16 groups had signal and the mean length was 3,950–4,060 tokens. The base model itself is truncated on 44% of MATH-500 at 4,096.
+- *Fix:* the cap went back to 4,096 (vLLM `max_model_len` 4,700), and the solvability pre-filter (below) keeps only prompts the base model solves at least once in 4 samples.
+- *Measured:* in `lp1`, 11–15 of 16 groups had signal from step 1.
+
+**3. The cost of screening prompts.**
+- *Problem:* screening 3,000 prompts × 4 samples at 4,096 tokens was estimated at about 2.5 h on the A100 (13–15 h on a T4).
+- *Fix: fp8 KV cache for screening only.* The pre-filter runs the base model in a separate vLLM worker process, one per 600-prompt chunk, with `kv_cache_dtype="fp8"`. If vLLM fails with fp8, the chunk is retried at full precision. Each worker exits after its chunk, so the GPU is free for training (`data_sampling/pre_filter.py`, `laser/inference/vllm_worker.py`).
+- *Measured:* the fp8 cache held 1.9× more tokens. Screening ran at about 6,300–7,000 tokens/s, 22–25 min per chunk and 113 min in all. The full-precision retry never fired. No screening was run without fp8, so the speedup itself is not measured.
+- *Open:* in the in-process training sampler the fp8 setting did not reach the engine, and the cause was not found. fp8 is therefore used only in the pre-filter.
+
+**4. A Colab VM recycled mid-run.**
+- *Problem:* the first training run was lost at step 7 of 40: the reconnect gave a new VM with no GPU and an empty disk. A long blocking monitor cell was the suspected trigger.
+- *Fix:* the LoRA adapter, optimizer state and a `latest.json` are saved every 5 steps; a resume restores them and replays the prompt order. A background thread pushes checkpoints, logs and the pre-filter cache to the Hugging Face repo every 2 minutes, and a write/read/delete check on the repo runs before any GPU time. Monitor cells poll for under 2 minutes. This logic lives in the notebook's cells, not in laser's methods.
+
+**5. Every reward was 0 when training ran in a notebook thread.**
+- *Problem:* in the GRPO-λ run, step 1 logged `reward 0.000 | signal 0/16`. Math-Verify's `parse` uses `signal.alarm()`, which raises off the main thread; the reward caught the error and scored every answer as wrong.
+- *Fix:* off the main thread, `parse` and `verify` are called with their timeouts disabled (`eval/math_verify.py`). After a restart, step 1 was healthy.
+
+**6. vLLM and LoRA training on one GPU.**
+- *Choice, not a failure:* the vLLM rollout engine is created before the training model and takes 0.45 of the GPU (about 13 GiB of KV cache, roughly 38–40 concurrent sequences at 3,100 tokens). After each optimizer step the new adapter is saved and loaded into vLLM as a new LoRA request. vLLM's sleep mode was considered and not used. Between training and evaluation the GPU is handed over in the same process; after the handoff 37.9 of 39 GiB was free.
 
 ### Pre-filter
 
@@ -192,7 +224,7 @@ Reward is the raw 0/1 accuracy on the training batch; "Shaped" is after the leng
 - **Reference run:** `results.json` holds the published metrics and `notebook.ipynb` the notebook of the reference run (generated from this experiment's setup). The UI shows both. They used the author's Hugging Face repo, so they are not re-runnable. To reproduce, run on Colab with your own repo: `--set hf_repo=<your-user>/<name>`.
 - **Hand-run notebook:** `python run.py colab deepmath_grpo_lambda --notebook-only --run_id run1` writes `notebooks/deepmath_grpo_lambda_run1.ipynb` and `notebooks/deepmath_grpo_lambda_run1_upload/{laser_code.zip,experiment_code.zip}`. Upload the notebook to Colab, choose an A100, upload the two zips to `/content`, run the cells.
 - **UI / Colab session:** `python run.py colab deepmath_grpo_lambda`, or press **Run on Colab** in the UI. The session builds both zips from your local files.
-- **Experiment files** (this folder): `experiment.py` (definition); `eval/` (the evaluation logic: `math_verify.py` with the answer checker reward and prompt formats, `token_stats.py` with the length metrics); `data_sampling/` (custom stage logic: `pre_filter.py`, the prompt screening run before training, and `length_rewards.py`, the reward shapings for the tests); `notebook.ipynb` and `results.json` (the reference run).
+- **Experiment files** (this folder): `experiment.py` (definition); `eval/` (the evaluation logic: `math_verify.py` with the answer checker reward and prompt formats; length metrics come from laser's `token_usage`); `data_sampling/` (custom stage logic: `pre_filter.py`, the prompt screening run before training, and `length_rewards.py`, laser's length shapings re-exported for the tests); `notebook.ipynb` and `results.json` (the reference run).
 - **Artifacts:** checkpoints, evaluations and the sampled pre-filter data are saved to your Hugging Face repo (`--set hf_repo=...`, or the field in the UI). The pre-filter restores the author's public screening when your repo has none.
 - **Cost:** about 84 min of training per 40-step arm, plus about 10 min of evaluation per model, on one A100.
 
