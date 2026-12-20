@@ -24,11 +24,9 @@ experiment = Experiment(
     base_model="Qwen/Qwen2.5-1.5B",
     requirements=["absl-py", "nltk", "langdetect", "immutabledict"],      # what Google's checker in eval/ifeval_scorer/ imports
     stages=[
-        Stage("lora", "lora_sft", title="LoRA SFT (cold start)", dataset=like_data, params=dict(epochs=2, lr=1e-4, rank=16, max_len=2048),
-              description="Fine-tune LoRA adapters on instruction-following examples.",
+        Stage("lora", "lora_sft", dataset=like_data, params=dict(epochs=2, lr=1e-4, rank=16, max_len=2048),
               push_to=None),                         # e.g. "your-hf-user/Qwen-2.5_1.5B_Lora" to upload the checkpoint
-        Stage("grpo", "grpo", title="GRPO on the IFEval checker", dataset=like_data, reward="ifeval_strict",
-              description="Sample answers and train on the IFEval checker's score.",
+        Stage("grpo", "grpo", dataset=like_data, reward="ifeval_strict",
               reward_params=dict(mode="blend", all_weight=0.5),     # share of instructions followed + bonus for following all of them
               params=dict(steps=80, prompts_per_step=16, group_size=4, lr=1e-4, beta=0.01,
                           max_new_tokens=512, max_prompt_tokens=300, temperature=1.0, micro_batch_size=2,
