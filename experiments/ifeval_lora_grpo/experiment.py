@@ -5,11 +5,8 @@ Loading, inference and evaluation are the framework's fixed pipeline. You may ad
 function (`clean=`), a new training algorithm (@register_method) or a reward (@register_reward).
 To run it as a Colab cell:  from laser import runner; runner.run_experiment(runner.load_experiment("ifeval_lora_grpo"))
 """
-from pathlib import Path
-
-from laser import DatasetSpec, EvalSpec, Experiment, Stage, use_ifeval_scorer
-
-use_ifeval_scorer(Path(__file__).parent / "regex_evaluator")   # the evaluation logic: Google's IFEval files, shipped with this experiment
+from laser import DatasetSpec, EvalSpec, Experiment, Stage
+from experiments.ifeval_lora_grpo.eval import ifeval, ifeval_evaluator  # noqa: F401  (registers the ifeval_strict reward, the row formats and the ifeval evaluator; Google's checkers are in eval/ifeval_scorer/)
 
 like_data = DatasetSpec(
     repo_id="HuggingFaceH4/ifeval-like-data",
@@ -22,6 +19,7 @@ experiment = Experiment(
     name="ifeval_lora_grpo",
     title="Instruction Following: LoRA SFT + GRPO",
     description="LoRA SFT then GRPO against the official IFEval checker, scored on the 541 IFEval prompts.",
+    hf_repo="pollis/Qwen-2.5_1.5B_Lora",      # checkpoints and evaluations of every stage; a run restores what is already there
     tags=["sft", "rl", "verifiable-reward", "instruction-following"],
     base_model="Qwen/Qwen2.5-1.5B",
     stages=[

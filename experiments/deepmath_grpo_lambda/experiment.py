@@ -10,7 +10,7 @@ import random
 from laser import DatasetSpec, EvalSpec, Experiment, Stage
 from experiments.deepmath_grpo_lambda.eval import math_verify  # noqa: F401  (registers the math_verify reward and the chat formatters)
 from experiments.deepmath_grpo_lambda.eval.token_stats import token_stats
-from experiments.deepmath_grpo_lambda.training_pre_filter import make_prefilter
+from experiments.deepmath_grpo_lambda.data_sampling.pre_filter import make_prefilter
 
 
 def keep_trainable(records):
@@ -28,7 +28,7 @@ benchmarks = [          # each benchmark has its own response cap: MATH-500 show
     DatasetSpec(repo_id="HuggingFaceH4/aime_2024", files="data/train-00000-of-00001.parquet", name="aime24", format="math500_chat", max_new_tokens=32000, max_model_len=32768),
 ]
 
-screen = make_prefilter(samples=4)      # keep a prompt only if >= 1 of 4 base-model responses scores != 0, balanced across difficulty levels (see training_pre_filter.py)
+screen = make_prefilter(samples=4)      # keep a prompt only if >= 1 of 4 base-model responses scores != 0, balanced across difficulty levels (see data_sampling/pre_filter.py)
 
 # identical for both arms (the lp1 run's settings): only the reward shaping differs
 COMMON = dict(steps=40, prompts_per_step=16, group_size=6, max_new_tokens=4096, max_prompt_tokens=400,
