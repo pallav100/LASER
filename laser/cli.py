@@ -1,4 +1,4 @@
-"""The commands that need only the laser package: run, list, compare. `python -m laser ...` (what a Colab run uses) and run.py both call these."""
+"""Commands that need only the laser package: run, list, compare. Called by `python -m laser ...` (used on Colab) and run.py."""
 import argparse
 
 

@@ -1,11 +1,11 @@
-"""The orchestrator: run an experiment's stages in order, evaluate after each, save everything under
+"""The orchestrator: runs the stages in order, evaluates after each, saves everything under
 training_runs/<experiment>/<run_id>/
 
     config.json                      the resolved experiment (with overrides)
     stages/<stage>/checkpoint/       merged model       stages/<stage>/result.json  training summary + history
     benchmarks/<label>/responses.jsonl  model outputs   benchmarks/<label>/metrics.json  metrics (label = "base" or a stage name)
     benchmark_summary.json           {label: metrics}   -> what `compare` reads
-A finished stage or evaluation is skipped when you re-run with the same --run_id (resume).
+Re-running with the same --run_id skips finished stages and evaluations (resume).
 """
 from __future__ import annotations
 
@@ -32,11 +32,11 @@ def list_experiments() -> list[str]:
 
 
 def load_experiment(name: str) -> Experiment:
-    """Import experiments/<name>/experiment.py (which may register custom rewards, metrics, ...) and return its `experiment`."""
+    """Import experiments/<name>/experiment.py (it may register rewards, metrics, ...) and return its `experiment`."""
     path = EXPERIMENTS_DIR / name / "experiment.py"
     if not path.exists():
         raise SystemExit(f"no experiment '{name}'. Found: {list_experiments()}")
-    spec = importlib.util.spec_from_file_location(f"experiments.{name}", path, submodule_search_locations=[str(path.parent)])   # a package: the experiment may import its own helper modules
+    spec = importlib.util.spec_from_file_location(f"experiments.{name}", path, submodule_search_locations=[str(path.parent)])   # a package, so it can import its own helpers
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
@@ -51,7 +51,7 @@ def _coerce(text: str):
 
 
 def apply_overrides(exp: Experiment, overrides: list[str], smoke: bool):
-    """--set grpo.steps=100 --set eval.max_new_tokens=512 ; smoke shrinks data and training to a few steps."""
+    """--set grpo.steps=100 --set eval.max_new_tokens=512 ; smoke shrinks data and training."""
     for st in exp.stages:
         meta = METHODS.meta[ref_name(st.method)] if isinstance(st.method, str) else {}
         st.params = {**st.params, **meta.get("smoke", {})} if smoke else st.params
@@ -66,7 +66,7 @@ def apply_overrides(exp: Experiment, overrides: list[str], smoke: bool):
         exp.eval.max_new_tokens = min(exp.eval.max_new_tokens, 32)
     for item in overrides:
         key, value = item.split("=", 1)
-        if key == "hf_repo":      # --set hf_repo=<user>/<name>: save to (and restore from) your own repo
+        if key == "hf_repo":      # --set hf_repo=<user>/<name>: save to and restore from your own repo
             if not HF_ID.match(value):
                 raise SystemExit(f"--set {item}: a Hugging Face repo is 'owner/name'")
             exp.hf_repo = value
@@ -88,13 +88,13 @@ def _config_dict(exp, overrides, smoke):
 
 
 def _metric(fn, records, responses, ctx):
-    """A metric is fn(records, responses). If it also names a `ctx` parameter it gets what generation knew (see laser/evals/__init__.py):
-    label, n_tokens (per response), max_new_tokens (the cap of each response's benchmark) and summary (metrics of the evaluations already done)."""
+    """A metric is fn(records, responses). With a `ctx` parameter it also gets (see laser/evals/__init__.py):
+    label, n_tokens (per response), max_new_tokens (each response's benchmark cap) and summary (metrics of earlier evaluations)."""
     return fn(records, responses, ctx) if "ctx" in inspect.signature(fn).parameters else fn(records, responses)
 
 
 def _evaluate(exp, label, model_path, run_dir, records, summary, extra=(), exclude=()):
-    """extra: metrics added for this evaluation only (on top of EvalSpec.metrics); exclude: metric names dropped from it."""
+    """extra: metrics for this evaluation only (on top of EvalSpec.metrics); exclude: metric names dropped."""
     out = run_dir / "benchmarks" / label
     mfile = out / "metrics.json"
     if mfile.exists():
@@ -103,7 +103,7 @@ def _evaluate(exp, label, model_path, run_dir, records, summary, extra=(), exclu
         return
     out.mkdir(parents=True, exist_ok=True)
     e = exp.eval
-    specs = {s.name: s for s in e.specs()}      # a benchmark may have its own response cap: generate each cap group separately
+    specs = {s.name: s for s in e.specs()}      # benchmarks may have their own caps: generate per cap group
     owner = [specs.get((r.get("meta") or {}).get("benchmark")) for r in records]
     caps = [(getattr(sp, "max_new_tokens", None) or e.max_new_tokens, getattr(sp, "max_model_len", None) or e.max_model_len) for sp in owner]
     responses, ntokens = [None] * len(records), [0] * len(records)
@@ -119,7 +119,7 @@ def _evaluate(exp, label, model_path, run_dir, records, summary, extra=(), exclu
     fn = EVALUATORS.get(e.evaluator)
     res = fn(records, responses, ctx=ctx, **e.params) if "ctx" in inspect.signature(fn).parameters else fn(records, responses, **e.params)
     res = res if isinstance(res, EvalResult) else EvalResult(metrics=dict(res))
-    for metric in ["token_usage", *e.metrics, *extra]:          # token usage always, EvalSpec.metrics for every evaluation, plus this stage's own
+    for metric in ["token_usage", *e.metrics, *extra]:          # token usage always, EvalSpec.metrics, plus this stage's own
         res.metrics.update(_metric(METRICS.get(metric), records, responses, ctx))
     res.metrics = {k: v for k, v in res.metrics.items() if k not in exclude}
     mfile.write_text(json.dumps({"label": label, "model": str(model_path), "metrics": res.metrics,
@@ -131,7 +131,7 @@ def _evaluate(exp, label, model_path, run_dir, records, summary, extra=(), exclu
 
 
 def push_checkpoint(ckpt: Path, repo_id: str):
-    """Upload a stage's checkpoint to the Hugging Face model repo named in the experiment (token: HF_TOKEN env var or Colab secret)."""
+    """Upload a stage's checkpoint to the given Hugging Face model repo (token: HF_TOKEN env var or Colab secret)."""
     import os
     from huggingface_hub import HfApi
     token = os.environ.get("HF_TOKEN")
@@ -159,7 +159,7 @@ def select_phases(exp: Experiment, stages):
 
 
 def _save_eval(exp, run_dir, label, path, smoke):
-    """Evaluation results of `label` (base or a stage) to the experiment's Hugging Face repo."""
+    """Save the evaluation of `label` (base or a stage) to the experiment's Hugging Face repo."""
     if not exp.hf_repo or smoke or not (run_dir / "benchmarks" / label / "metrics.json").exists():
         return
     hub.push(exp.hf_repo, run_dir / "benchmarks" / label, path or f"{label}/eval", marker=run_dir / "benchmarks" / label / ".saved_to_hf")
@@ -167,7 +167,7 @@ def _save_eval(exp, run_dir, label, path, smoke):
 
 
 def _restore_eval(exp, run_dir, label, path):
-    """The evaluation of `label` is already in the experiment's Hugging Face repo: take it instead of generating it again."""
+    """If the evaluation of `label` is in the experiment's Hugging Face repo, take it instead of regenerating."""
     out = run_dir / "benchmarks" / label
     src = path or f"{label}/eval"
     if (out / "metrics.json").exists() or not hub.has(exp.hf_repo, f"{src}/metrics.json"):
@@ -177,7 +177,7 @@ def _restore_eval(exp, run_dir, label, path):
 
 
 def _restore_result(exp, run_dir, st):
-    """The stage was trained already and its checkpoint is in the repo: take the training record, so the stage counts as done (the weights come later, only if needed)."""
+    """If the stage's checkpoint is in the repo, take its training record so the stage counts as done (weights come later, only if needed)."""
     done = run_dir / "stages" / st.name / "result.json"
     src = f"{st.checkpoint_path or st.name + '/checkpoint'}/train_result.json"
     if done.exists() or not hub.has(exp.hf_repo, src):
@@ -197,7 +197,7 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
     overrides = list(overrides)
     apply_overrides(exp, overrides, smoke)
     if os.environ.get("LASER_HF_REPO"):
-        exp.hf_repo = os.environ["LASER_HF_REPO"]      # save to your own repo instead of the one the experiment ships with
+        exp.hf_repo = os.environ["LASER_HF_REPO"]      # your own repo instead of the experiment's
     run_id = run_id or datetime.now().strftime("%Y%m%dT%H%M%S") + ("_smoke" if smoke else "")
     run_dir = RUNS_DIR / exp.name / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -206,11 +206,11 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
     summary = json.loads(sfile.read_text()) if sfile.exists() else {}
     log(f"run {exp.name}/{run_id}")
     train, evaluate = select_phases(exp, stages)
-    restore = bool(exp.hf_repo) and not smoke and all(o.startswith("hf_repo=") for o in overrides)      # the repo holds the published run: a run with changed parameters must not take its results
+    restore = bool(exp.hf_repo) and not smoke and all(o.startswith("hf_repo=") for o in overrides)      # the repo holds the published run: changed parameters must not reuse its results
     save = bool(exp.hf_repo) and not smoke
     remote = {}                           # stages whose weights are in the repo, not yet downloaded
     if save:
-        save = hub.prepare(exp.hf_repo)      # no write access: results are still restored from the repo, and saved only locally
+        save = hub.prepare(exp.hf_repo)      # no write access: still restore from the repo, save only locally
 
     base = resolve_model(exp.base_model)
     eval_records = None if skip_eval else datasets.build_eval_records(exp.eval.dataset)
@@ -229,10 +229,10 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
         if train(st.name):
             if restore and not done.exists() and not ckpt.exists() and _restore_result(exp, run_dir, st):
                 remote[st.name] = st
-            if not done.exists():       # it will train, so its start model has to be on disk
+            if not done.exists():       # it will train: its start model must be on disk
                 if start in remote:
                     _restore_checkpoint(exp, run_dir, remote.pop(start))
-                if "/" in start and start not in checkpoints:      # a Hugging Face checkpoint link, e.g. a LoRA model trained earlier
+                if "/" in start and start not in checkpoints:      # a Hugging Face checkpoint, e.g. an earlier LoRA model
                     checkpoints[start] = resolve_model(start)
                 if start not in checkpoints:
                     raise SystemExit(f"stage '{st.name}' starts from '{start}', which has not run (order matters)")
@@ -255,13 +255,13 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
                 if st.reward_shaping and not METHODS.meta.get(name, {}).get("reward_shaping"):
                     raise SystemExit(f"stage '{st.name}': {name} does not take a reward_shaping")
                 info = {"stage": st.name, "run_dir": run_dir, "start_model": checkpoints[start], "params": params, "records": records,
-                        "hf_repo": exp.hf_repo, "save_to_hf": save}      # hooks save to the experiment's repo only when the run does
+                        "hf_repo": exp.hf_repo, "save_to_hf": save}      # hooks save to the repo only when the run does
                 if st.before:
                     st.before(info)
                 log(f"stage '{st.name}' ({name}) from '{start}': {len(records)} records, params {params}")
                 started = datetime.now()
                 result = method(methods.StageContext(checkpoints[start], str(ckpt), records, params, exp.seed, reward, st.overrides, st.reward_shaping))
-                free_gpu()                       # the stage's model and optimizer are out of scope: hand the GPU back before evaluation
+                free_gpu()                       # model and optimizer are out of scope: free the GPU before evaluation
                 result.update(stage=st.name, method=name, started_from=start, params=params,
                               wall_seconds=(datetime.now() - started).total_seconds())
                 done.write_text(json.dumps(result, indent=2, default=str))
@@ -279,7 +279,7 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
                 _restore_eval(exp, run_dir, st.name, st.eval_path)
             if restore and not ckpt.exists() and not (run_dir / "benchmarks" / st.name / "metrics.json").exists() \
                     and hub.has(exp.hf_repo, f"{st.checkpoint_path or st.name + '/checkpoint'}/config.json"):
-                remote.pop(st.name, None)      # the weights are needed now: score the published checkpoint
+                remote.pop(st.name, None)      # weights needed now: score the published checkpoint
                 _restore_checkpoint(exp, run_dir, st)
             _evaluate(exp, st.name, ckpt, run_dir, eval_records, summary, st.metrics, st.exclude_metrics)
             sfile.write_text(json.dumps(summary, indent=2))

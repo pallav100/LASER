@@ -1,4 +1,4 @@
-"""Token usage of a model on the eval set: measured in every evaluation, for any model and any dataset (laser knows the token counts)."""
+"""Token usage on the eval set: measured in every evaluation, for any model and dataset (laser knows the token counts)."""
 from ..registry import register_metric
 
 

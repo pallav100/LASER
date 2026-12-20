@@ -15,13 +15,13 @@ def log(message):
 
 
 def resolve_model(repo_id: str, name: str | None = None) -> str:
-    """Models come from the Hugging Face Hub and live in its cache (downloaded once). `name` is ignored (kept for callers)."""
+    """Download from the Hugging Face Hub into its cache (once). `name` is ignored (kept for callers)."""
     from huggingface_hub import snapshot_download
     return snapshot_download(repo_id=repo_id)
 
 
 def free_gpu():
-    """Release GPU memory held by finished objects and PyTorch's cache (call after a stage, before inference)."""
+    """Free GPU memory held by dead objects and PyTorch's cache (call after a stage, before inference)."""
     import gc
     gc.collect()
     if torch.cuda.is_available():
@@ -38,7 +38,7 @@ def get_device() -> str:
 
 
 def get_dtype(name: str, device: str):
-    if name == "auto":      # bfloat16 where the GPU supports it (compute capability 8+: no overflow, no loss scaler), else half precision
+    if name == "auto":      # bfloat16 on compute capability 8+ (no overflow, no loss scaler), else half precision
         if device == "cuda":
             return torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
         return torch.bfloat16 if device == "mps" else torch.float32

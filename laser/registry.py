@@ -1,5 +1,5 @@
-"""Plugin registries. Everything pluggable (training methods, rewards, evaluators, row formatters) is a named function in one of these. Built-ins register themselves on import;
-an experiment folder can register more with the same decorators.
+"""Plugin registries. Every pluggable piece (methods, rewards, evaluators, formatters) is a named function in one. Built-ins register on import;
+an experiment folder adds more with the same decorators.
 
     from laser import register_reward
 
@@ -38,7 +38,7 @@ class Registry:
 METHODS = Registry("method")          # fn(ctx: StageContext) -> dict ; meta: defaults, smoke, needs, description
 REWARDS = Registry("reward")          # fn(record, response, **params) -> float
 EVALUATORS = Registry("evaluator")    # fn(records, responses, **params) -> EvalResult | dict
-METRICS = Registry("metric")          # fn(records, responses[, ctx]) -> dict[str, float]   (extra metrics added to an evaluation; ctx: see runner._metric)
+METRICS = Registry("metric")          # fn(records, responses[, ctx]) -> dict[str, float]   (extra evaluation metrics; ctx: see runner._metric)
 FORMATTERS = Registry("formatter")    # fn(raw_row) -> record dict | None
 
 register_method = METHODS.register

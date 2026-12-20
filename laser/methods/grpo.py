@@ -1,8 +1,8 @@
 """GRPO (Group Relative Policy Optimization) with any registered reward.
 
 Each step: sample prompts -> G responses per prompt from the current policy -> reward each -> advantage =
-reward minus the mean of its own group -> update a LoRA adapter, with a KL penalty to the starting model
-(the reference = the same model with the adapter switched off, so no second copy of the weights).
+reward minus its group mean -> update a LoRA adapter, with a KL penalty to the starting model
+(the reference is the adapter switched off, so no second copy of the weights).
 """
 import random
 from datetime import datetime
@@ -22,7 +22,7 @@ DEFAULTS = dict(steps=200, prompts_per_step=4, group_size=8, max_new_tokens=512,
                 dynamic_sampling=False, lookup_prompts=24, max_chunks=3, data_fraction=1.0,
                 rollout="hf", vllm_gpu_memory=0.3, vllm_max_model_len=None, vllm_enforce_eager=False,   # rollout: "hf" (transformers) or "vllm" (CUDA only, much faster)
                 gradient_checkpointing=False, sort_by_length=False,
-                correct_above=0.0)      # logging only: a response counts as correct when its reward is above this (groups all-correct / all-wrong, tokens of correct responses)
+                correct_above=0.0)      # logging only: reward above this counts as correct (groups all-correct / all-wrong, tokens of correct responses)
 SMOKE = dict(steps=2, prompts_per_step=2, group_size=2, max_new_tokens=16, micro_batch_size=2)
 
 
@@ -35,7 +35,7 @@ def default_advantages(rewards, a):
 
 
 class PromptStream:
-    """Shuffled prompts, each drawn once per pass. data_fraction < 1 ends the run once that share has been drawn."""
+    """Shuffled prompts, each drawn once per pass. data_fraction < 1 ends the run once that share is drawn."""
 
     def __init__(self, items, rng, fraction=1.0):
         self.items, self.rng, self.drawn, self._order = items, rng, 0, []
@@ -59,7 +59,7 @@ class PromptStream:
 
 
 def merge_parts(parts, pad_id):
-    """Stack (prompt_ids, prompt_mask, comp, comp_mask, adv) pieces of different widths: prompts left padded, completions right padded."""
+    """Stack (prompt_ids, prompt_mask, comp, comp_mask, adv) pieces of different widths: prompts left padded, completions right."""
     plen, clen = max(p[0].shape[1] for p in parts), max(p[2].shape[1] for p in parts)
     left = lambda x, v: F.pad(x, (plen - x.shape[1], 0), value=v)
     right = lambda x, v: F.pad(x, (0, clen - x.shape[1]), value=v)
@@ -68,22 +68,22 @@ def merge_parts(parts, pad_id):
             torch.cat([p[4] for p in parts]))
 
 
-LOGP_CHUNK = 512      # completion positions whose vocabulary scores exist at the same time
+LOGP_CHUNK = 512      # completion positions whose vocabulary scores exist at once
 
 
 def _chunk_logps(hidden, lm_head, tokens, temperature):
-    """Log-probability of `tokens` for one slice of positions: project to the vocabulary, softmax, pick. Only this slice's [B, c, vocab] lives."""
+    """Log-probability of `tokens` for one slice of positions: project to the vocabulary, softmax, pick. Only this slice's [B, c, vocab] exists."""
     logits = lm_head(hidden).float() / temperature
     return torch.gather(logits, 2, tokens.unsqueeze(-1)).squeeze(-1) - torch.logsumexp(logits, dim=-1)
 
 
 def completion_logps(model, prompt_ids, prompt_mask, comp, comp_mask, temperature):
-    """Per-token log-probability of the completion tokens, shape [B, n]. Same numbers as scoring the full [B, n, vocab] logits at once,
-    but the vocabulary projection runs over slices of LOGP_CHUNK positions, each recomputed in the backward pass (checkpointed), so the
-    peak is one slice instead of the whole [B, n, 152k] tensor (about 10 GB at 4 x 4000 tokens)."""
+    """Per-token log-probability of the completion tokens, shape [B, n]. Same numbers as scoring the full [B, n, vocab] logits,
+    but the vocabulary projection runs over slices of LOGP_CHUNK positions, each recomputed in backward (checkpointed), so the
+    peak is one slice, not the whole [B, n, 152k] tensor (about 10 GB at 4 x 4000 tokens)."""
     n = comp.shape[1]
     ids, mask = torch.cat([prompt_ids, comp], dim=1), torch.cat([prompt_mask, comp_mask], dim=1)
-    causal_lm = model.get_base_model() if hasattr(model, "get_base_model") else model      # the LoRA layers live inside it, so they stay active
+    causal_lm = model.get_base_model() if hasattr(model, "get_base_model") else model      # the LoRA layers live inside it and stay active
     body, lm_head = getattr(causal_lm, "model", None), getattr(causal_lm, "lm_head", None)
     if body is None or lm_head is None:                                                     # unusual architecture: score everything at once
         logits = model(input_ids=ids, attention_mask=mask, use_cache=False, logits_to_keep=n + 1).logits[:, :-1, :].float() / temperature
@@ -148,10 +148,10 @@ def grpo(ctx):
     shape_fn = ctx.reward_shaping
     if shape_fn and a["dynamic_sampling"]:
         raise SystemExit("reward_shaping works on the whole batch: set dynamic_sampling=False")
-    rollout = make_rollout(a["rollout"], ctx.model_path, tok, a, ctx.seed)     # "hf" or "vllm" (laser/rollout.py); before the training model: vLLM claims its GPU share first
+    rollout = make_rollout(a["rollout"], ctx.model_path, tok, a, ctx.seed)     # "hf" or "vllm" (laser/rollout.py); before the training model, so vLLM claims its GPU share first
 
     items = ctx.records
-    if a["max_prompt_tokens"]:    # very long prompts pad whole generation batches and can run a small GPU out of memory
+    if a["max_prompt_tokens"]:    # very long prompts pad whole generation batches and can exhaust a small GPU
         items = [r for r in items if len(tok(r["prompt"])["input_ids"]) <= a["max_prompt_tokens"]]
         log(f"{len(items)}/{len(ctx.records)} prompts within {a['max_prompt_tokens']} tokens")
     if len(items) < a["prompts_per_step"]:
@@ -176,8 +176,8 @@ def grpo(ctx):
             log(f"drew {stream.drawn} prompts ({stream.drawn / len(items):.0%} of the data): done")
             break
         t0 = datetime.now()
-        # rollouts. dynamic_sampling: a group whose responses all scored the same has advantage 0 and teaches nothing, so it
-        # is dropped and more prompts are drawn (up to max_chunks lookups of lookup_prompts) until prompts_per_step groups remain
+        # rollouts. dynamic_sampling: a group with all-equal rewards has advantage 0 and teaches nothing, so it is dropped
+        # and more prompts are drawn (up to max_chunks lookups of lookup_prompts) until prompts_per_step groups remain
         parts, kept_groups, drawn = [], 0, 0
         all_rewards, all_tokens, all_finished = [], [], []
         for _ in range(a["max_chunks"] if dynamic else 1):
@@ -188,7 +188,7 @@ def grpo(ctx):
                 break
             drawn += len(batch)
             if step > 1:
-                rollout.sync(model)          # rollouts come from the current policy (step 1: the untouched base model)
+                rollout.sync(model)          # rollouts from the current policy (step 1: the base model)
             pids, pmask, comp, cmask, finished = rollout.generate(model, [b["prompt"] for b in batch], device)
             responses = tok.batch_decode(comp, skip_special_tokens=True)
             rewards = torch.tensor([float(ctx.reward(batch[i // G], responses[i])) for i in range(len(responses))],
@@ -232,7 +232,7 @@ def grpo(ctx):
         if shape_fn:
             rec.update(shape_info)
             rec["shaped_reward_mean"] = rewards.mean().item()
-        if not parts:                     # every group scored the same: nothing to learn from
+        if not parts:                     # no group has reward spread: nothing to learn
             rec["skipped"] = True
             history.append(rec)
             log(f"step {step}/{a['steps']} | reward {rec['reward_mean']:.3f} | signal 0/{rec['groups']} | tokens {rec['completion_tokens']:.0f} | "
@@ -242,7 +242,7 @@ def grpo(ctx):
 
         n_rows, n_tokens = comp.shape[0], comp_mask.sum().item()
         model.train()
-        if a["sort_by_length"]:       # rows of similar length share a micro-batch: less padding. The loss is a sum over rows, so order does not matter
+        if a["sort_by_length"]:       # similar-length rows share a micro-batch: less padding. The loss sums over rows, so order does not matter
             order = comp_mask.sum(dim=1).argsort()
             prompt_ids, prompt_mask, comp, comp_mask, adv = (x[order] for x in (prompt_ids, prompt_mask, comp, comp_mask, adv))
         slices = list(micro_batches(prompt_ids, prompt_mask, comp, comp_mask, a["micro_batch_size"]))

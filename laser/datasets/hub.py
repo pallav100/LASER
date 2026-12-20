@@ -1,5 +1,5 @@
-"""Load a dataset file from the Hugging Face Hub into memory. Nothing is stored in the project: the file is
-fetched into the Hugging Face cache (downloaded once, then read from the cache).
+"""Load a dataset file from the Hugging Face Hub into memory. Nothing is stored in the project: the file
+goes to the Hugging Face cache (downloaded once, then read from there).
 
     from laser.datasets.hub import Dataset
 

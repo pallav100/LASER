@@ -1,12 +1,12 @@
-"""Saving results to the experiment's Hugging Face repo (Experiment.hf_repo). Common to every experiment; nothing here is experiment specific.
+"""Saving results to the experiment's Hugging Face repo (Experiment.hf_repo). Shared by every experiment; nothing here is experiment specific.
 
     <repo>/<Stage.checkpoint_path>/        the trained (merged) model of a stage, with its train_result.json     default: <stage>/checkpoint
     <repo>/<Stage.eval_path>/              responses.jsonl + metrics.json of that stage's evaluation               default: <stage>/eval
     <repo>/<EvalSpec.base_path>/           the same for the base model                                             default: base/eval
     <repo>/benchmark_summary.json          every evaluation side by side
-Reading is the reverse: before training or evaluating, a run looks in the repo and downloads what is already there (pull below), so a clone
-reproduces the published results instead of recomputing them. Public repos need no token to read.
-Needs a write token to save: $HF_TOKEN or the Colab secret HF_TOKEN. A finished upload leaves a marker file, so a re-run uploads only what is missing.
+Before training or evaluating, a run downloads what the repo already has (pull below), so a clone reproduces the published
+results instead of recomputing them. Reading a public repo needs no token.
+Saving needs a write token: $HF_TOKEN or the Colab secret HF_TOKEN. A finished upload leaves a marker file, so a re-run uploads only what is missing.
 """
 import os
 import shutil
@@ -34,9 +34,9 @@ def api():
 
 
 def prepare(repo):
-    """Before any GPU time is spent: can this run save to the repo? A token exists and the repo can be written (created if missing).
-    False (with the reason in the log) means: results are restored from the repo where it has them, and everything else stays local.
-    To save to your own repo, set LASER_HF_REPO=<owner/name> (it replaces Experiment.hf_repo for the run)."""
+    """Before any GPU time: can this run save to the repo? Needs a token and a writable repo (created if missing).
+    False (reason in the log): results are restored from the repo where it has them; everything else stays local.
+    To save to your own repo, set LASER_HF_REPO=<owner/name> (replaces Experiment.hf_repo for the run)."""
     if not token():
         log(f"hf_repo={repo}: no HF_TOKEN, so nothing is saved there; results stay in training_runs/. Set HF_TOKEN (a write token) to save")
         return False
@@ -69,7 +69,7 @@ def has(repo, path):
 
 
 def pull(repo, src, local, skip=()):
-    """Download the folder `src` of the repo (or the single file `src`) to `local`, without a second copy on disk."""
+    """Download the repo folder (or single file) `src` to `local`, without a second copy on disk."""
     from huggingface_hub import hf_hub_download
     local = Path(local)
     names = [f for f in files(repo) if f == src or f.startswith(src.rstrip("/") + "/")]

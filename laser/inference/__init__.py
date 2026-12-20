@@ -1,5 +1,5 @@
-"""Greedy batch generation. `hf` runs anywhere; `vllm` (CUDA only) is much faster and runs in a subprocess
-so all GPU memory is released when it exits."""
+"""Greedy batch generation. `hf` runs anywhere; `vllm` (CUDA only) is much faster and runs in a subprocess,
+so all GPU memory is freed when it exits."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,7 @@ def generate(model_path, prompts, backend="auto", max_new_tokens=1024, max_model
     if backend == "auto":
         backend = "vllm" if _vllm_usable() else "hf"
     log(f"generating {len(prompts)} responses with {backend}")
-    free_gpu()                                   # vLLM needs the GPU free; training may have left cached memory
+    free_gpu()                                   # vLLM needs a free GPU; training may have left cached memory
     try:
         texts, tokens = (_vllm if backend == "vllm" else _hf)(model_path, prompts, max_new_tokens, max_model_len, batch_size, sampling)
         return (texts, tokens) if return_tokens else texts
@@ -44,8 +44,8 @@ def _worker_env():
 
 
 def gpu_memory_share(cap=0.85, margin=0.08):
-    """The share of GPU memory the vLLM worker may claim: what is free now, less a margin for its CUDA context, at most `cap`.
-    Read from nvidia-smi, so it fits any GPU and whatever this process still holds, without starting CUDA here."""
+    """Share of GPU memory the vLLM worker may claim: free memory now, less a margin for its CUDA context, at most `cap`.
+    Read from nvidia-smi, so it fits any GPU and what this process still holds, without starting CUDA here."""
     try:
         line = subprocess.run(["nvidia-smi", "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
                               capture_output=True, text=True, check=True).stdout.splitlines()[0]

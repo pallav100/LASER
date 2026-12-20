@@ -1,17 +1,17 @@
 """GRPO+LP: GRPO with a length penalty on correct responses, in every group.
 
-It is the `grpo` method with a built-in reward shaping, so every `grpo` parameter (rollout="hf"/"vllm", steps, group_size, ...) works unchanged.
-A response counts as correct when its reward is above `correct_above`. A correct response is rewarded 1 - lp_alpha * sigmoid(z), where z is
-its length standardised over the correct responses of its group; a wrong one gets 0. Shorter correct answers therefore score higher.
+It is `grpo` with a built-in reward shaping, so every `grpo` parameter (rollout="hf"/"vllm", steps, group_size, ...) works unchanged.
+A response is correct when its reward is above `correct_above`. A correct one gets 1 - lp_alpha * sigmoid(z), z being its length
+standardised over the correct responses of its group; a wrong one gets 0. Shorter correct answers score higher.
 
 Params (on top of grpo's):
   lp_alpha         penalty strength, 0 = no penalty                                                 default 0.2
   correct_above    reward threshold for "correct"                                                   default 0.5 (a 0/1 reward)
-  lp_min_correct   a group needs at least this many correct responses to be penalised (the
-                   length spread is measured over them)                                             default 2
+  lp_min_correct   min correct responses for a group to be penalised (the length
+                   spread is measured over them)                                                    default 2
 Needs dynamic_sampling=False: the shaping works on the whole batch.
 
-The shaping functions are plain tensor functions, usable and testable without a GPU:
+The shaping functions are plain tensor functions, testable without a GPU:
     shape(rewards[P, G], lengths[P, G], params) -> (rewards[P, G], info)
     lengths: completion tokens per response (the stop token counts)
 """
@@ -25,7 +25,7 @@ from . import grpo as _grpo
 
 def efficiency_reward(rewards, lengths, alpha, correct_above=0.5, min_correct=2):
     """Per group: correct -> 1 - alpha * sigmoid((L - mean_correct) / std_correct), wrong -> 0.
-    mean and std are over the correct responses of the same group; a group with fewer than `min_correct` correct responses gets no penalty."""
+    mean and std are over the group's correct responses; a group with fewer than `min_correct` correct gets no penalty."""
     ok = rewards > correct_above
     n = ok.sum(dim=1, keepdim=True).float()
     mean = (lengths * ok).sum(dim=1, keepdim=True) / n.clamp(min=1)

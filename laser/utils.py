@@ -1,4 +1,4 @@
-"""The steps of a run on a remote GPU notebook (Colab), as plain functions, so a generated notebook reads like a script someone wrote by hand:
+"""The steps of a run on a remote GPU notebook (Colab) as plain functions, so a generated notebook reads like a hand-written script:
 
     from laser import utils
     utils.check_gpu()
@@ -9,11 +9,11 @@
     from laser import runner
     runner.run_experiment(exp, run_id="r1", stages=["train:lp"])          # one phase: foreground in a hand-run notebook
 
-The Colab session (laser_engine/) runs the same phase cell on a background thread, so the kernel stays free to report progress:
+The Colab session (laser_engine/) runs the same phase on a background thread, so the kernel stays free to report progress:
     utils.in_background("train:lp", runner.run_experiment, exp, run_id="r1", stages=["train:lp"])
     utils.status("train:lp")                                             # {"done", "exit_code", "alive", "tail"} as JSON
 
-Importing this module needs nothing but the standard library: heavy packages load inside the functions that use them.
+Importing this module needs only the standard library: heavy packages load inside the functions that use them.
 """
 import json
 import os
@@ -22,14 +22,14 @@ import threading
 import traceback
 from pathlib import Path
 
-ROOT_VM = "/content/laser"          # where the code of a run is unpacked and where training_runs/ is written
+ROOT_VM = "/content/laser"          # where a run's code is unpacked and training_runs/ is written
 RESULTS_ZIP = "/content/laser_results.zip"
-CHUNK = 120000                      # characters of the base64 results zip returned per call of next_chunk()
+CHUNK = 120000                      # base64 characters of the results zip per next_chunk() call
 
 
 # ---- setup -----------------------------------------------------------------------------------------------------
 def show_code_version():
-    """Print which code this run uses and check laser was imported from the unpacked folder (not an older copy)."""
+    """Print the code version of this run and check laser was imported from the unpacked folder, not an older copy."""
     from laser import runner
     where = Path(runner.__file__).resolve().parent
     assert str(where).startswith(ROOT_VM), f"laser was imported from {where}, not from {ROOT_VM}: restart the runtime and run again"
@@ -58,7 +58,7 @@ def _pip(*args, check=True):
 def install_dependencies():
     """vLLM, PEFT and the other packages laser needs. An experiment's own packages come next (Experiment.requirements)."""
     _pip("install", "-q", "vllm", "transformers", "peft", "accelerate", "huggingface_hub", "pyarrow")
-    _pip("uninstall", "-y", "-q", "torchao", check=False)          # Colab's old torchao is rejected by some peft versions; nothing here uses it
+    _pip("uninstall", "-y", "-q", "torchao", check=False)          # some peft versions reject Colab's old torchao; nothing here uses it
     print("dependencies installed")
 
 
@@ -69,7 +69,7 @@ def install_requirements(packages):
 
 
 def configure(experiment, overrides=(), smoke=False):
-    """Point laser at the unpacked code and load the experiment (with `--set` overrides and smoke applied). Returns the Experiment."""
+    """Point laser at the unpacked code and load the experiment, with `--set` overrides and smoke applied. Returns the Experiment."""
     os.environ["LASER_HOME"] = ROOT_VM
     os.chdir(ROOT_VM)
     if ROOT_VM not in sys.path:
@@ -82,7 +82,7 @@ def configure(experiment, overrides=(), smoke=False):
 
 
 def check_hf_repo(exp):
-    """Write, read back and delete a file in the results repo, before any GPU time is spent."""
+    """Write, read back and delete a file in the results repo before any GPU time is spent."""
     import time
     from huggingface_hub import HfApi, hf_hub_download
     from laser import hub
@@ -118,11 +118,11 @@ def download_eval_data(exp):
 
 # ---- running a phase in the background of the kernel ------------------------------------------------------------
 _JOBS = {}          # phase -> {"thread", "log", "done", "exit_code"}
-_LOGS = {}          # thread id -> open log file: what a background phase prints goes there, not into whatever cell is open
+_LOGS = {}          # thread id -> open log file: a background phase prints there, not into the open cell
 
 
 class _Tee:
-    """sys.stdout / sys.stderr: a background phase's output goes to its log file only; every other thread prints as usual."""
+    """sys.stdout / sys.stderr: a background phase writes only to its log file; other threads print as usual."""
 
     def __init__(self, stream):
         self._stream = stream
@@ -148,8 +148,8 @@ def log_path(phase):
 
 
 def in_background(phase, fn, *args, **kwargs):
-    """Run fn(*args, **kwargs) on a thread of this kernel and return at once (a cell has a time limit; a phase can take hours).
-    Its output goes to a log file; status(phase) reports on it."""
+    """Run fn(*args, **kwargs) on a kernel thread and return at once (a cell has a time limit; a phase can take hours).
+    Output goes to a log file; status(phase) reports on it."""
     if phase in _JOBS and _JOBS[phase]["thread"].is_alive():
         raise RuntimeError(f"phase {phase} is already running")
     for stream in ("stdout", "stderr"):
@@ -170,7 +170,7 @@ def in_background(phase, fn, *args, **kwargs):
         finally:
             _LOGS.pop(threading.get_ident()).close()
             from .models import free_gpu
-            free_gpu()          # phases share this kernel: hand the GPU back before the next one
+            free_gpu()          # phases share this kernel: free the GPU for the next one
             job["done"] = True
 
     job["thread"] = threading.Thread(target=work, name=f"laser:{phase}", daemon=True)
@@ -180,9 +180,9 @@ def in_background(phase, fn, *args, **kwargs):
 
 
 def status(phase):
-    """Print one JSON line: is the phase done, its exit code (0 = fine), whether its thread is alive, and the end of its log."""
+    """Print one JSON line: whether the phase is done, its exit code (0 = fine), whether its thread is alive, and its log tail."""
     job = _JOBS.get(phase)
-    if job is None:          # the kernel was restarted: nothing of this phase is left
+    if job is None:          # kernel restarted: nothing of this phase is left
         print(json.dumps({"done": False, "exit_code": None, "alive": False, "tail": ""}))
         return
     tail = job["log"].read_text(errors="replace")[-3000:] if job["log"].exists() else ""
@@ -191,7 +191,7 @@ def status(phase):
 
 # ---- results ---------------------------------------------------------------------------------------------------
 def show_curves(experiment, run_id, stages):
-    """Training curves per stage: reward, mean response length (tokens) and the share cut off at the length cap, every 5 steps."""
+    """Training curves per stage, every 5 steps: reward, mean response length (tokens), share cut off at the length cap."""
     for stage in stages:
         f = Path(ROOT_VM) / "training_runs" / experiment / run_id / "stages" / stage / "result.json"
         if f.exists():
@@ -237,7 +237,7 @@ def download_results(experiment, run_id):
 
 
 def next_chunk():
-    """The next piece of the results zip, base64 (call it `chunks` times after pack_results)."""
+    """Next base64 piece of the results zip (call it `chunks` times after pack_results)."""
     import base64
     data = base64.b64encode(Path(RESULTS_ZIP).read_bytes()).decode()
     i = _CHUNKS["i"]

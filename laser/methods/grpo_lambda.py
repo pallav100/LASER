@@ -1,11 +1,11 @@
-"""GRPO-λ: GRPO whose length penalty (see grpo_lp.py) is applied only to the top `lam` fraction of the groups of each batch.
+"""GRPO-λ: GRPO with the length penalty (see grpo_lp.py) only on the top `lam` fraction of groups in each batch.
 
-Groups are ranked by the share of correct responses; the top `lam` fraction get the length-penalised reward, the other groups keep their reward.
-It is the `grpo` method with a built-in reward shaping, so every `grpo` parameter (rollout="hf"/"vllm", ...) works unchanged.
+Groups are ranked by share of correct responses; the top `lam` fraction get the length-penalised reward, the rest keep theirs.
+It is `grpo` with a built-in reward shaping, so every `grpo` parameter (rollout="hf"/"vllm", ...) works unchanged.
 
 Params (on top of grpo_lp's lp_alpha, correct_above, lp_min_correct):
   lam              fraction of groups penalised per batch, 0 = plain GRPO, 1 = GRPO+LP             default 0.2
-  lam_tie_break    "random": groups with the same correct share are ordered at random (seeded by the batch);
+  lam_tie_break    "random": groups with equal correct share are ordered at random (seeded by the batch);
                    "first": in batch order                                                          default "random"
 Needs dynamic_sampling=False: the shaping works on the whole batch.
 """
@@ -17,8 +17,7 @@ from .grpo_lp import _DEFAULTS as _LP_DEFAULTS, _OVERRIDABLE, _efficiency, _run
 
 
 def shape_grpo_lambda(rewards, lengths, params):
-    """Rank the groups of the batch by their share of correct responses; the top `lam` fraction get the length-penalised reward,
-    all other groups keep their reward."""
+    """Rank the batch's groups by share of correct responses; the top `lam` fraction get the length-penalised reward, the rest keep theirs."""
     P = rewards.shape[0]
     k = int(round(params["lam"] * P))
     if k == 0:

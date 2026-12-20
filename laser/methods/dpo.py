@@ -1,7 +1,7 @@
 """DPO (Direct Preference Optimization) on (prompt, chosen, rejected) records, with a LoRA adapter.
 
 loss = -log sigmoid( beta * [ (logp_policy(chosen) - logp_ref(chosen)) - (logp_policy(rejected) - logp_ref(rejected)) ] )
-The reference is the starting model (the adapter switched off). Start it from an SFT checkpoint for best results.
+The reference is the starting model (adapter switched off). Start from an SFT checkpoint for best results.
 """
 import random
 from datetime import datetime
@@ -19,7 +19,7 @@ SMOKE = dict(epochs=1, max_steps=2, batch_size=2, grad_accum=1, max_len=256)
 
 
 def seq_logps(model, batch):
-    """Sum of log-probs of the response tokens (labels != -100) of every row."""
+    """Per-row sum of log-probs of the response tokens (labels != -100)."""
     logits = model(input_ids=batch["input_ids"], attention_mask=batch["attention_mask"]).logits[:, :-1].float()
     labels = batch["labels"][:, 1:]
     mask = labels != -100

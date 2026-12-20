@@ -1,7 +1,7 @@
-"""Where things live. Everything the framework writes goes under training_runs/<experiment>/<run_id>/.
+"""Where things live. All framework output goes under training_runs/<experiment>/<run_id>/.
 
-laser is an installable package, so the project folder (experiments/, training_runs/) is not next to this file: it is $LASER_HOME,
-or the current directory when that is not set (run.py sets it to its own folder).
+laser is installable, so the project folder (experiments/, training_runs/) is not next to this file: it is $LASER_HOME,
+else the current directory (run.py sets it to its own folder).
 """
 import os
 from pathlib import Path

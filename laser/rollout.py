@@ -1,4 +1,4 @@
-"""Rollout backends: how a training method samples responses from the policy it is training. Reusable by any method (GRPO, rejection sampling, ...).
+"""Rollout backends: how a training method samples responses from its policy. Reusable by any method (GRPO, rejection sampling, ...).
 
     rollout = make_rollout(params["rollout"], model_path, tok, params, seed)     # "hf" or "vllm"; create it BEFORE loading the training model
     ...
@@ -6,7 +6,7 @@
     pids, pmask, comp, cmask, finished = rollout.generate(model, prompts, device)
     rollout.close()
 
-Both backends return the same thing: group_size responses per prompt, rows ordered prompt 0 x G, prompt 1 x G, ...
+Both backends return group_size responses per prompt, rows ordered prompt 0 x G, prompt 1 x G, ...
     prompt_ids, prompt_mask (left padded) | completion ids, completion mask (right padded, the stop token counts) | finished-by-EOS flags.
 Params read by make_rollout: group_size, max_new_tokens, temperature, top_p (both); rank, vllm_gpu_memory, vllm_max_model_len, vllm_enforce_eager (vllm only).
 """
@@ -22,7 +22,7 @@ BACKENDS = ("hf", "vllm")
 
 
 class HfRollout:
-    """Samples with transformers `generate` on the training model itself, so it is always on-policy (sync does nothing). Works on any device; slower."""
+    """Samples with transformers `generate` on the training model, so always on-policy (sync does nothing). Any device; slower."""
 
     def __init__(self, tok, *, group_size, max_new_tokens, temperature=1.0, top_p=1.0):
         self.tok, self.group_size, self.max_new_tokens, self.temperature, self.top_p = tok, group_size, max_new_tokens, temperature, top_p
@@ -53,9 +53,9 @@ class HfRollout:
 
 
 class VllmRollout:
-    """Colocated vLLM sampler (CUDA only, much faster): the base model served with LoRA enabled. After every optimizer step `sync(model)` writes the
-    current adapter to a temp folder and hands it to vLLM as a LoRARequest, so rollouts come from the current policy (before the first sync: the base model).
-    Create it BEFORE loading the training model (it claims its share of GPU memory at start). Generation and training never run at the same time."""
+    """Colocated vLLM sampler (CUDA only, much faster): the base model served with LoRA enabled. After each optimizer step `sync(model)` saves the
+    adapter to a temp folder and passes it to vLLM as a LoRARequest, so rollouts use the current policy (before the first sync: the base model).
+    Create it BEFORE loading the training model (it claims its GPU memory share at start). Generation and training never overlap."""
 
     def __init__(self, model_path, tok, *, lora_rank, group_size, max_new_tokens, temperature=1.0, top_p=1.0,
                  gpu_memory=0.3, max_model_len=None, enforce_eager=False, seed=0):
@@ -92,7 +92,7 @@ class VllmRollout:
                 ids = list(c.token_ids)
                 stopped = c.finish_reason == "stop"
                 if stopped and (not ids or ids[-1] not in (tok.eos_token_id, tok.pad_token_id)):
-                    ids.append(tok.eos_token_id)       # keep the stop token in the sequence, like the transformers path does
+                    ids.append(tok.eos_token_id)       # keep the stop token, like the transformers path
                 seqs.append(ids)
                 finished.append(stopped)
         width = max(1, max(len(x) for x in seqs))

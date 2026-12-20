@@ -1,4 +1,4 @@
-"""Datasets always come from the Hugging Face Hub (read through the Hugging Face cache, nothing is stored in the project). A formatter turns each raw
+"""Datasets come from the Hugging Face Hub, read through the Hugging Face cache (nothing is stored in the project). A formatter turns each raw
 row into a standard record (see spec.py); an optional `clean` hook then filters or fixes the whole list."""
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def fetch_rows(spec: DatasetSpec) -> list[dict]:
 
 
 def build_eval_records(dataset) -> list[dict]:
-    """One DatasetSpec, or a list of them (records of a list are tagged meta['benchmark'] with the spec's name)."""
+    """One DatasetSpec, or a list of them (each record of a list gets meta['benchmark'] = its spec's name)."""
     if not isinstance(dataset, (list, tuple)):
         return build_records(dataset)
     out = []

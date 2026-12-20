@@ -1,4 +1,4 @@
-"""Compare runs: one table of every metric for every (run, stage), with deltas to a baseline and, where both
+"""Compare runs: one table of every metric per (run, stage), with deltas to a baseline and, where both
 evaluations saved per-record results, a paired exact McNemar test on prompt-level pass/fail."""
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def load_rows(experiment: str, run_ids=None):
 
 
 def mcnemar_exact(a: list, b: list):
-    """Two-sided exact p-value on the prompts where exactly one of the two evaluations passed."""
+    """Two-sided exact p-value on the prompts where exactly one evaluation passed."""
     only_a = sum(x and not y for x, y in zip(a, b))
     only_b = sum(y and not x for x, y in zip(a, b))
     n = only_a + only_b
