@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 540" role="img" aria-label="An experiment is a stage-wise training pipeline that borrows common RL pieces from the laser package and adds its own reward and eval metrics. The laser orchestrator compiles it into an .ipynb notebook, which is deployed on Google Colab. Colab pulls base models and datasets from the Hugging Face Hub and pushes checkpoints and benchmarks to it." font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<defs>
+<marker id="n" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#042433"/></marker>
+<style>
+.b{fill:#fff;stroke:#042433;stroke-width:2}.p{fill:#fff;stroke:#042433;stroke-width:1.5}
+.t{font-size:18px;font-weight:700;fill:#042433}.s{font-size:14px;fill:#042433}.m{font-size:13px;fill:#5b6b75}.c{font-size:14px;font-weight:600;fill:#042433}
+.l{stroke:#042433;stroke-width:2;fill:none;marker-end:url(#n)}.lb{font-size:13px;fill:#5b6b75;font-style:italic}
+</style></defs>
+<rect width="1160" height="540" fill="#fff"/>
+
+<!-- laser package: cube icon -->
+<g transform="translate(260 58)" stroke="#042433" stroke-width="2" stroke-linejoin="round">
+  <path d="M0 -30L32 -14L0 2L-32 -14Z" fill="#e6edf1"/>
+  <path d="M-32 -14L0 2V38L-32 22Z" fill="#fff"/>
+  <path d="M32 -14L0 2V38L32 22Z" fill="#c9d6de"/>
+</g>
+<text x="310" y="58" class="t">laser package</text>
+<text x="310" y="80" class="m">methods · rollouts · eval runner</text>
+<path class="l" d="M260 102V168"/><text x="272" y="142" class="lb">borrows</text>
+
+<!-- experiment -->
+<rect class="b" x="60" y="172" width="400" height="190" rx="16"/>
+<text x="260" y="206" class="t" text-anchor="middle">Experiment</text>
+<rect class="p" x="84" y="226" width="96" height="40" rx="20"/><text x="132" y="251" class="s" text-anchor="middle">stage 1</text>
+<rect class="p" x="212" y="226" width="96" height="40" rx="20"/><text x="260" y="251" class="s" text-anchor="middle">stage 2</text>
+<rect class="p" x="340" y="226" width="96" height="40" rx="20"/><text x="388" y="251" class="s" text-anchor="middle">stage n</text>
+<path class="l" d="M181 246H209"/><path class="l" d="M309 246H337"/>
+<text x="260" y="290" class="m" text-anchor="middle">stage-wise training pipeline</text>
+<text x="260" y="322" class="c" text-anchor="middle">+ custom reward</text>
+<text x="260" y="344" class="c" text-anchor="middle">+ custom eval metrics</text>
+
+<!-- laser orchestrator: gear icon -->
+<path class="l" d="M462 267H542"/>
+<g transform="translate(600 262)" fill="#042433">
+  <g id="tooth"><rect x="-7" y="-42" width="14" height="16" rx="3"/></g>
+  <use href="#tooth" transform="rotate(45)"/><use href="#tooth" transform="rotate(90)"/><use href="#tooth" transform="rotate(135)"/>
+  <use href="#tooth" transform="rotate(180)"/><use href="#tooth" transform="rotate(225)"/><use href="#tooth" transform="rotate(270)"/><use href="#tooth" transform="rotate(315)"/>
+  <circle r="30"/><circle r="12" fill="#fff"/>
+</g>
+<text x="600" y="334" class="t" text-anchor="middle">laser orchestrator</text>
+
+<!-- notebook: an .ipynb file -->
+<path class="l" d="M652 262H734"/><text x="693" y="250" class="lb" text-anchor="middle">compiles</text>
+<g transform="translate(740 212)">
+  <path d="M0 0H52L74 22V100H0Z" fill="#fff" stroke="#042433" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M52 0V22H74" fill="none" stroke="#042433" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M14 40H60M14 52H60M14 64H46" stroke="#c9d6de" stroke-width="4" stroke-linecap="round"/>
+  <rect x="8" y="74" width="58" height="18" rx="4" fill="#FF9D00"/><text x="37" y="87" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">.ipynb</text>
+</g>
+<text x="777" y="334" class="t" text-anchor="middle">notebook</text>
+
+<!-- Google Colab -->
+<path class="l" d="M822 262H916"/><text x="869" y="250" class="lb" text-anchor="middle">deploys</text>
+<g transform="translate(980 262)" fill="none" stroke-width="13">
+  <circle cx="-22" r="24" stroke="#F9AB00"/>
+  <circle cx="22" r="24" stroke="#E8710A"/>
+  <path d="M-4 -16A24 24 0 0 1 -4 16" stroke="#F9AB00"/>
+</g>
+<text x="980" y="334" class="t" text-anchor="middle">Google Colab</text>
+<text x="980" y="356" class="m" text-anchor="middle">GPU · PyTorch · Transformers · vLLM</text>
+
+<!-- Hugging Face Hub -->
+<rect class="b" x="860" y="440" width="240" height="72" rx="16"/>
+<text x="980" y="471" class="t" text-anchor="middle">🤗 Hugging Face Hub</text>
+<text x="980" y="494" class="m" text-anchor="middle">models · datasets · benchmarks</text>
+<path class="l" d="M935 436V372"/><text x="925" y="400" class="lb" text-anchor="end">pull base models,</text><text x="925" y="418" class="lb" text-anchor="end">datasets</text>
+<path class="l" d="M1025 372V436"/><text x="1035" y="400" class="lb">push checkpoints,</text><text x="1035" y="418" class="lb">benchmarks</text>
+</svg>
