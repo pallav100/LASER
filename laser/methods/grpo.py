@@ -21,7 +21,8 @@ DEFAULTS = dict(steps=200, prompts_per_step=4, group_size=8, max_new_tokens=512,
                 dropout=0.0, max_prompt_tokens=None, dtype="auto",
                 dynamic_sampling=False, lookup_prompts=24, max_chunks=3, data_fraction=1.0,
                 rollout="hf", vllm_gpu_memory=0.3, vllm_max_model_len=None, vllm_enforce_eager=False,   # rollout: "hf" (transformers) or "vllm" (CUDA only, much faster)
-                gradient_checkpointing=False, sort_by_length=False)
+                gradient_checkpointing=False, sort_by_length=False,
+                correct_above=0.0)      # logging only: a response counts as correct when its reward is above this (groups all-correct / all-wrong, tokens of correct responses)
 SMOKE = dict(steps=2, prompts_per_step=2, group_size=2, max_new_tokens=16, micro_batch_size=2)
 
 
@@ -128,8 +129,8 @@ def loss_part(logps, old, ref, adv, mask, a, n_rows, n_tokens):
 
 
 @register_method("grpo", defaults=DEFAULTS, smoke=SMOKE, needs=["prompt", "reward"],
-                 overridable={"shape_rewards": "fn(rewards[P, G], lengths[P, G], params) -> rewards[P, G] or (rewards, info dict); runs before advantages, whole batch (needs dynamic_sampling=False)",
-                              "advantages": "fn(rewards[P, G], params) -> advantages[P, G]", "loss": "fn(logps, old, ref, adv, mask, params, n_rows, n_tokens) -> (loss, kl_sum, clipped, tokens)"},
+                 reward_shaping=True,      # Stage.reward_shaping: fn(rewards[P, G], lengths[P, G], params) -> rewards or (rewards, info); runs before advantages, on the whole batch
+                 overridable={"advantages": "fn(rewards[P, G], params) -> advantages[P, G]", "loss": "fn(logps, old, ref, adv, mask, params, n_rows, n_tokens) -> (loss, kl_sum, clipped, tokens)"},
                  description="Group Relative Policy Optimization against a verifiable (or any) reward function.")
 def grpo(ctx):
     from transformers import get_constant_schedule_with_warmup
@@ -144,13 +145,13 @@ def grpo(ctx):
     device = get_device()
     dtype = get_dtype(a["dtype"], device)
     tok = load_tokenizer(ctx.model_path, padding_side="left")
-    shape_fn = (ctx.overrides or {}).get("shape_rewards")
+    shape_fn = ctx.reward_shaping
     if shape_fn and a["dynamic_sampling"]:
-        raise SystemExit("shape_rewards works on the whole batch: set dynamic_sampling=False")
+        raise SystemExit("reward_shaping works on the whole batch: set dynamic_sampling=False")
     rollout = make_rollout(a["rollout"], ctx.model_path, tok, a, ctx.seed)     # "hf" or "vllm" (laser/rollout.py); before the training model: vLLM claims its GPU share first
 
     items = ctx.records
-    if a["max_prompt_tokens"]:    # very long prompts pad whole generation batches and can run a T4 out of memory
+    if a["max_prompt_tokens"]:    # very long prompts pad whole generation batches and can run a small GPU out of memory
         items = [r for r in items if len(tok(r["prompt"])["input_ids"]) <= a["max_prompt_tokens"]]
         log(f"{len(items)}/{len(ctx.records)} prompts within {a['max_prompt_tokens']} tokens")
     if len(items) < a["prompts_per_step"]:
@@ -216,7 +217,7 @@ def grpo(ctx):
         if not all_rewards:
             break
         raw, toks_all = torch.cat(all_rewards), torch.cat(all_tokens)
-        right = raw > 0
+        right = raw > a["correct_above"]
         per_group = right.view(-1, G).sum(dim=1)                       # correct responses in each group
         rec = {"step": step, "reward_mean": raw.mean().item(), "groups_with_signal": kept_groups,
                "groups": int(per_group.numel()), "groups_all_wrong": int((per_group == 0).sum()),

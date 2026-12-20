@@ -18,7 +18,7 @@ ROOT_VM = "/content/laser"
 
 STATE = '''import json, os, pathlib, shutil, importlib.util
 has = lambda m: importlib.util.find_spec(m) is not None
-print(json.dumps({"gpu": shutil.which("nvidia-smi") is not None, "deps": all(has(m) for m in ("transformers", "peft", "absl", "langdetect", "vllm")),
+print(json.dumps({"gpu": shutil.which("nvidia-smi") is not None, "deps": all(has(m) for m in ("transformers", "peft", "vllm")),
                   "unpacked": pathlib.Path("/content/laser/experiments").exists(), "token": bool(os.environ.get("HF_TOKEN"))}))'''
 
 IDLE = 'print("ok")'
@@ -149,7 +149,7 @@ def setup_steps(experiment, run_id, smoke=False, overrides=(), stages=None, toke
              ("unpack code", _fill(UNPACK, ROOT=ROOT_VM, LASER_ZIP=bundle.LASER_ZIP_PATH, EXPERIMENT_ZIP=bundle.EXPERIMENT_ZIP_PATH)),
              ("check GPU", "from laser import remote\nremote.check_gpu(" + ("allow_cpu=True" if smoke else "") + ")"),
              ("install dependencies", "from laser import remote\nremote.install_dependencies()")]
-    if exp.requirements:      # extra packages this experiment needs (e.g. an answer checker)
+    if exp.requirements:      # the packages the experiment's own code needs
         steps.append(("install requirements", f"from laser import remote\nremote.install_requirements({list(exp.requirements)!r})"))
     if token:
         steps.append(("set tokens", _fill(TOKEN, TOKENS=json.dumps({"HF_TOKEN": token}))))

@@ -88,8 +88,8 @@ def _config_dict(exp, overrides, smoke):
 
 
 def _metric(fn, records, responses, ctx):
-    """A metric is fn(records, responses). If it also names a `ctx` parameter it gets what generation knew: label, n_tokens (per response),
-    max_new_tokens (the cap of each response's benchmark) and summary (metrics of the evaluations already done, e.g. the base model's)."""
+    """A metric is fn(records, responses). If it also names a `ctx` parameter it gets what generation knew (see laser/evals/__init__.py):
+    label, n_tokens (per response), max_new_tokens (the cap of each response's benchmark) and summary (metrics of the evaluations already done)."""
     return fn(records, responses, ctx) if "ctx" in inspect.signature(fn).parameters else fn(records, responses)
 
 
@@ -103,7 +103,7 @@ def _evaluate(exp, label, model_path, run_dir, records, summary, extra=(), exclu
         return
     out.mkdir(parents=True, exist_ok=True)
     e = exp.eval
-    specs = {s.name: s for s in e.specs()}      # a benchmark may have its own cap (e.g. AIME needs a long one): generate each cap group separately
+    specs = {s.name: s for s in e.specs()}      # a benchmark may have its own response cap: generate each cap group separately
     owner = [specs.get((r.get("meta") or {}).get("benchmark")) for r in records]
     caps = [(getattr(sp, "max_new_tokens", None) or e.max_new_tokens, getattr(sp, "max_model_len", None) or e.max_model_len) for sp in owner]
     responses, ntokens = [None] * len(records), [0] * len(records)
@@ -115,10 +115,11 @@ def _evaluate(exp, label, model_path, run_dir, records, summary, extra=(), exclu
     with (out / "responses.jsonl").open("w", encoding="utf-8") as f:
         for r, resp, n in zip(records, responses, ntokens):
             f.write(json.dumps({**r, "response": resp, "n_tokens": n}, ensure_ascii=False, default=str) + "\n")
-    res = EVALUATORS.get(e.evaluator)(records, responses, **e.params)
-    res = res if isinstance(res, EvalResult) else EvalResult(metrics=dict(res))
     ctx = {"label": label, "n_tokens": ntokens, "max_new_tokens": [c[0] for c in caps], "summary": summary}
-    for metric in [*e.metrics, *extra]:          # EvalSpec.metrics for every evaluation, plus this stage's own
+    fn = EVALUATORS.get(e.evaluator)
+    res = fn(records, responses, ctx=ctx, **e.params) if "ctx" in inspect.signature(fn).parameters else fn(records, responses, **e.params)
+    res = res if isinstance(res, EvalResult) else EvalResult(metrics=dict(res))
+    for metric in ["token_usage", *e.metrics, *extra]:          # token usage always, EvalSpec.metrics for every evaluation, plus this stage's own
         res.metrics.update(_metric(METRICS.get(metric), records, responses, ctx))
     res.metrics = {k: v for k, v in res.metrics.items() if k not in exclude}
     mfile.write_text(json.dumps({"label": label, "model": str(model_path), "metrics": res.metrics,
@@ -197,8 +198,6 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
     apply_overrides(exp, overrides, smoke)
     if os.environ.get("LASER_HF_REPO"):
         exp.hf_repo = os.environ["LASER_HF_REPO"]      # save to your own repo instead of the one the experiment ships with
-    if exp.hf_repo:
-        os.environ["HF_REPO"] = exp.hf_repo      # read by hooks, e.g. the pre-filter's cache (HF_SAVE=1: this run may write to it)
     run_id = run_id or datetime.now().strftime("%Y%m%dT%H%M%S") + ("_smoke" if smoke else "")
     run_dir = RUNS_DIR / exp.name / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -212,7 +211,6 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
     remote = {}                           # stages whose weights are in the repo, not yet downloaded
     if save:
         save = hub.prepare(exp.hf_repo)      # no write access: results are still restored from the repo, and saved only locally
-    os.environ["HF_SAVE"] = "1" if save else "0"
 
     base = resolve_model(exp.base_model)
     eval_records = None if skip_eval else datasets.build_eval_records(exp.eval.dataset)
@@ -254,12 +252,15 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
                 allowed = METHODS.meta.get(name, {}).get("overridable", {})
                 if set(st.overrides) - set(allowed):
                     raise SystemExit(f"stage '{st.name}': {name} cannot override {sorted(set(st.overrides) - set(allowed))}; it allows {sorted(allowed) or 'nothing'}")
-                info = {"stage": st.name, "run_dir": run_dir, "start_model": checkpoints[start], "params": params, "records": records}
+                if st.reward_shaping and not METHODS.meta.get(name, {}).get("reward_shaping"):
+                    raise SystemExit(f"stage '{st.name}': {name} does not take a reward_shaping")
+                info = {"stage": st.name, "run_dir": run_dir, "start_model": checkpoints[start], "params": params, "records": records,
+                        "hf_repo": exp.hf_repo, "save_to_hf": save}      # hooks save to the experiment's repo only when the run does
                 if st.before:
                     st.before(info)
                 log(f"stage '{st.name}' ({name}) from '{start}': {len(records)} records, params {params}")
                 started = datetime.now()
-                result = method(methods.StageContext(checkpoints[start], str(ckpt), records, params, exp.seed, reward, st.overrides))
+                result = method(methods.StageContext(checkpoints[start], str(ckpt), records, params, exp.seed, reward, st.overrides, st.reward_shaping))
                 free_gpu()                       # the stage's model and optimizer are out of scope: hand the GPU back before evaluation
                 result.update(stage=st.name, method=name, started_from=start, params=params,
                               wall_seconds=(datetime.now() - started).total_seconds())

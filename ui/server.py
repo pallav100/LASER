@@ -58,8 +58,8 @@ def _saved_repo(name):
 
 
 def _reference(name):
-    """The author's successful run, shipped with the experiment in experiments/<name>/reference/: results.json (metrics per stage) and notebook.ipynb."""
-    d = ROOT / "experiments" / name / "reference"
+    """The author's successful run, shipped in the experiment folder experiments/<name>/: results.json (metrics per stage) and notebook.ipynb."""
+    d = ROOT / "experiments" / name
     f = d / "results.json"
     if not f.exists():
         return None
@@ -121,8 +121,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, buf.getvalue(), "application/zip", {"Content-Disposition": f'attachment; filename="{name}_notebook.zip"'})
         if self.path.startswith("/api/reference/"):      # the notebook of the author's run, shipped in the experiment folder
             name = self.path[len("/api/reference/"):].split("?")[0]
-            f = ROOT / "experiments" / name / "reference" / "notebook.ipynb"
-            if f.parent.parent.parent != ROOT / "experiments" or not f.exists():
+            f = ROOT / "experiments" / name / "notebook.ipynb"
+            if f.parent.parent != ROOT / "experiments" or not f.exists():
                 return self._send(404, {"error": f"no reference notebook for {name}"})
             return self._send(200, f.read_bytes(), "application/x-ipynb+json", {"Content-Disposition": f'attachment; filename="{name}_reference.ipynb"'})
         if self.path == "/api/env":
@@ -140,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
                 sys.path.insert(0, str(ROOT))
                 from run import scaffold
                 folder = scaffold(body["name"], body["stages"], body["model"], body.get("description", "describe the experiment"),
-                                  body.get("dataset", "openai/gsm8k"), body.get("files", "main/train-00000-of-00001.parquet"), body.get("format", "gsm8k"), body.get("reward", "math_exact"))
+                                  body.get("dataset", "openai/gsm8k"), body.get("files", "main/train-00000-of-00001.parquet"), body.get("prompt_col", "question"), body.get("answer_col", "answer"))
                 return self._send(200, {"created": str(folder.relative_to(ROOT))})
             if self.path == "/api/save":     # edit experiments/<name>/experiment.py; the old file is kept as experiment.py.bak
                 name = body["name"]

@@ -36,9 +36,12 @@ tok.save_pretrained(tiny)
 rows = [{"prompt": f"Say yes {i}.", "response": "yes", "chosen": "yes", "rejected": "no", "meta": {}} for i in range(24)]
 
 
+_n = iter(range(10**9))
+
+
 @register_reward("contains_yes")
 def contains_yes(record, response):
-    return float(len(response) % 2)   # varies across samples, so GRPO gets a learning signal
+    return float(next(_n) % 2)        # 0, 1, 0, 1 in call order: every group has reward spread, so GRPO always updates
 
 
 calls = []

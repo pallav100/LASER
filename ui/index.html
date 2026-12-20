@@ -49,6 +49,11 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;p
 .runconn{flex:none;margin:0 5px;font-size:18px;line-height:1;color:var(--line)}.runconn.done{color:#16a34a}
 .runerr{margin:8px 0 2px;color:#dc2626;font-size:13px;word-break:break-word}
 .alert{position:fixed;top:72px;right:16px;max-width:min(440px,92vw);background:var(--card);color:var(--ink);border:1px solid var(--warn);border-left:5px solid var(--warn);border-radius:10px;padding:12px 38px 12px 14px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.2);z-index:9}.alert b{display:block;margin-bottom:4px}.alert .x{position:absolute;top:6px;right:10px;background:none;border:0;font-size:18px;color:var(--mute);cursor:pointer}
+.authortab{position:fixed;right:0;top:45%;transform-origin:100% 100%;transform:rotate(-90deg) translate(100%,0);background:var(--accent);color:#fff;border:0;border-radius:8px 8px 0 0;padding:8px 16px;font:inherit;cursor:pointer;z-index:5}
+.drawer{position:fixed;inset:0;z-index:8}.drawerbg{position:absolute;inset:0;background:rgba(0,0,0,.35)}
+.drawer aside{position:absolute;top:0;right:0;bottom:0;width:min(560px,94vw);background:var(--card);color:var(--ink);padding:20px 22px;overflow:auto;box-shadow:-8px 0 30px rgba(0,0,0,.25)}
+.drawer .x{position:absolute;top:10px;right:14px;background:none;border:0;font-size:22px;color:var(--mute);cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
 .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--code);color:var(--codeink);padding:10px 16px;border-radius:10px;font-size:13px;max-width:92vw}
 @media(max-width:760px){.split{grid-template-columns:1fr}}
 @media(max-width:560px){.bars{grid-template-columns:100px 1fr 48px}header{padding:12px 16px}}
@@ -72,12 +77,12 @@ const DEMO = {experiments:[
         {id:"example_lr5e-6",label:"grpo",metrics:{prompt_acc_strict:.400,prompt_acc_loose:.441,instruction_acc_strict:.508,instruction_acc_loose:.551}}],
   run_configs:{run1:{overrides:[]},"example_lr5e-6":{overrides:["grpo.lr=5e-6"]}}},
  {name:"gsm8k_grpo",title:"Math Reasoning: SFT + GRPO on GSM8K",description:"Math reasoning: SFT on worked solutions, then GRPO with an exact-match reward.",tags:["math","reasoning","rl"],base_model:"Qwen/Qwen2.5-0.5B",
-  stages:[{name:"sft",method:"lora_sft",params:{epochs:1}},{name:"grpo",method:"grpo",reward:"math_exact",params:{steps:100,group_size:8}}],eval:{evaluator:"reward_mean"},runs:[]}],
+  stages:[{name:"sft",method:"lora_sft",params:{epochs:1}},{name:"grpo",method:"grpo",reward:"reward",params:{steps:100,group_size:8}}],eval:{evaluator:"reward_mean"},runs:[]}],
  registry:{methods:{lora_sft:{description:"LoRA supervised fine-tuning on prompt/response pairs."},grpo:{description:"Group Relative Policy Optimization against a verifiable reward."},dpo:{description:"Direct Preference Optimization on chosen/rejected pairs."}},
-  rewards:["ifeval_strict","math_exact"],evaluators:["ifeval","reward_mean"]}};
+  rewards:["ifeval_strict"],evaluators:["ifeval","reward_mean"]}};
 
 let D = DEMO, live = false, view = "home", sel = null, logTimer = null;
-const draft = {name:"my_experiment",model:"Qwen/Qwen2.5-0.5B",dataset:"openai/gsm8k",files:"main/train-00000-of-00001.parquet",format:"gsm8k",stages:["lora_sft","grpo"]};
+const draft = {name:"my_experiment",description:"",model:"Qwen/Qwen2.5-0.5B",dataset:"openai/gsm8k",files:"main/train-00000-of-00001.parquet",prompt_col:"question",answer_col:"answer",stages:["lora_sft","grpo"]};
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 const pct = v => (v*100).toFixed(1) + "%";
@@ -88,6 +93,8 @@ async function boot(){
   $("#mode").textContent = live ? "live: reading experiments/ and training_runs/" : "demo data, no backend";
   $("#mode").className = "badge " + (live ? "live" : "demo");
   if(!sel || !D.experiments.some(e => e.name === sel)) sel = D.experiments[0]?.name;
+  const linked = decodeURIComponent(location.hash.slice(1));      // /#<experiment> opens that experiment
+  if(!view || view === "home") if(D.experiments.some(e => e.name === linked)){ sel = linked; view = "detail"; }
   render();
 }
 function render(){
@@ -114,12 +121,51 @@ function detail(){
   return `<button class="back" onclick="go('home')">← All experiments</button><h2>${esc(e.title||e.name)}</h2><span class="id">${e.name}</span><p class="mute">${esc(e.description)}</p>
   <h3>Pipeline</h3><div class="pipe"><div class="node base"><b>base</b><span>${esc(e.base_model)}</span></div><span class="arrow">→</span><div class="node eval"><b>eval</b><span>baseline</span></div>${stages}</div>
   <h3>Stage settings</h3><div class="card" style="overflow:auto"><table><tr><th>stage</th><th>method</th><th>overrides of the method defaults</th><th>custom steps</th></tr>${e.stages.map(s=>`<tr><td>${esc(s.name)}</td><td>${s.method}</td><td><code>${esc(JSON.stringify(s.params||{}))}</code></td><td>${customSteps(s).map(c=>`<span class="tag">${esc(c)}</span>`).join("")||'<span class="mute">none</span>'}</td></tr>`).join("")}</table>${(e.eval?.metrics||[]).length||e.eval?.after?`<p class="mute" style="margin-top:8px">Evaluation adds: ${[...(e.eval.metrics||[]).map(m=>"metric "+m), ...(e.eval.after?["after-eval step "+e.eval.after]:[])].map(c=>`<span class="tag">${esc(c)}</span>`).join("")}</p>`:""}</div>
-  <h3>Run</h3><div class="row"><button class="pri" onclick="run('${e.name}',false)">Run on Colab</button><button class="sec" onclick="openEdit('${e.name}')">Edit experiment</button><button class="sec" onclick="run('${e.name}',true)">Smoke test on Colab</button>
-  <button class="sec" onclick="downloadNotebook('${e.name}')">Download notebook</button></div>
+  <h3>Run</h3>
+  <label for="hfrepo" style="margin-top:0">Your Hugging Face repo (owner/name): checkpoints, evaluations and sampled data are saved there. Needs a write token under Configure env.</label>
+  <input id="hfrepo" placeholder="your-user/${e.name}" value="${esc(e.user_hf_repo||'')}" oninput="repoInput('${e.name}', this.value)" style="max-width:420px;margin-bottom:6px">
+  ${live && !D.hf_token_set ? `<p class="runerr" style="margin:0 0 8px">No Hugging Face token saved. Add a write token under <a href="#" onclick="go('env');return false">Configure env</a> to run on Colab.</p>` : ""}
+  <div class="row"><button class="pri" id="runbtn" onclick="run('${e.name}',false)" ${canRun(e.user_hf_repo)?'':'disabled'}>Run on Colab</button><button class="sec" onclick="openEdit('${e.name}')">Edit experiment</button><button class="sec" onclick="run('${e.name}',true)">Smoke test on Colab</button>
+  <button class="sec" id="dlbtn" onclick="downloadNotebook('${e.name}')" ${REPO_RE.test(e.user_hf_repo||'')?'':'disabled'}>Download notebook</button></div>
   <p class="mute" style="font-size:13px;margin:6px 0">The download is a zip with the notebook and the two code zips it needs (laser and this experiment, as they are on this machine now). In Colab or any GPU notebook: upload all three files, then run the cells.</p>
   <pre>python run.py run ${e.name} --set ${last}.lr=5e-6 --run_id lr5e-6   # override any stage parameter, keep runs side by side</pre><pre id="log" hidden style="white-space:pre-wrap"></pre>
-  <h3>Colab runs</h3><div id="colabruns">${runsPanel()}</div>
-  <h3>Results</h3>${(e.runs||[]).length ? bars(e.runs) : '<div class="card mute">No runs yet.</div>'}`;
+  <h3>Runs <span class="tag">local</span></h3>
+  <p class="mute" style="font-size:13px">Runs started from this machine, stored in <code>training_runs/</code>. Open a run for its settings and results.</p>
+  <div id="colabruns">${runsPanel()}</div>
+  ${e.reference ? `<button class="authortab" onclick="openAuthor('${e.name}')">Author's run</button>` : ""}`;
+}
+const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+let repoTimer = null;
+const canRun = repo => REPO_RE.test((repo || "").trim()) && (!live || D.hf_token_set);      // a full run saves to your repo, so it needs both
+function repoInput(name, v){      // the run buttons wait for a valid repo; a valid one is saved on this machine and comes back next time
+  v = v.trim();
+  const ok = REPO_RE.test(v);
+  if($("#runbtn")) $("#runbtn").disabled = !canRun(v);
+  if($("#dlbtn")) $("#dlbtn").disabled = !ok;
+  const e = D.experiments.find(x => x.name === name); if(e && ok) e.user_hf_repo = v;
+  clearTimeout(repoTimer);
+  if(ok && live) repoTimer = setTimeout(() => fetch("/api/hf-repo", {method: "POST", body: JSON.stringify({name, hf_repo: v})}), 400);
+}
+function openAuthor(name){      // the author's successful run, in a drawer over the page
+  const e = D.experiments.find(x => x.name === name); if(!e?.reference) return;
+  closeAuthor();
+  const el = document.createElement("div"); el.id = "author"; el.className = "drawer";
+  el.innerHTML = `<div class="drawerbg" onclick="closeAuthor()"></div><aside><button class="x" onclick="closeAuthor()">×</button>
+    <h3 style="margin-top:0">Author's run</h3>
+    <p class="mute" style="font-size:13px">The successful run whose results are published with this experiment. It saved to the author's Hugging Face repo <a href="https://huggingface.co/${esc(e.hf_repo)}" target="_blank"><code>${esc(e.hf_repo)}</code></a>, so it cannot be run from here.</p>
+    ${e.reference.notebook ? `<p><a href="/api/reference/${e.name}">Download the notebook of this run</a></p>` : ""}
+    ${bars(Object.entries(e.reference.results).map(([label, metrics]) => ({label, metrics})))}</aside>`;
+  document.body.append(el);
+}
+function closeAuthor(){ $("#author")?.remove(); }
+const openRuns = new Set();
+function runDetails(e, id){      // one run's settings and its own results, folded away until opened
+  const c = (e.run_configs || {})[id] || {};
+  const rows = (e.runs || []).filter(r => r.id === id).map(r => ({label: r.label, metrics: r.metrics}));
+  const stages = (c.stages || []).map(s => `<span class="tag">${esc(s.name)} · ${esc(s.method)}</span>`).join("");
+  const body = (stages || (c.overrides || []).length ? `<p class="mute" style="font-size:13px;margin:6px 0">Stages ${stages || "-"}${(c.overrides || []).length ? " · changed: " + c.overrides.map(o => `<code>${esc(o)}</code>`).join(" ") : ""}${c.smoke ? " · smoke test" : ""}</p>` : "")
+    + (rows.length ? bars(rows) : '<p class="mute" style="font-size:13px">No results yet.</p>');
+  return `<details ${openRuns.has(id) ? "open" : ""} ontoggle="this.open ? openRuns.add('${esc(id)}') : openRuns.delete('${esc(id)}')" style="margin-top:8px"><summary class="mute" style="cursor:pointer;font-size:13px">Run details</summary>${body}</details>`;
 }
 function customSteps(s){   // the optional pieces a stage adds on top of the built-in method
   const out = [];
@@ -134,10 +180,14 @@ function customSteps(s){   // the optional pieces a stage adds on top of the bui
   if(s.push_to) out.push("push to " + s.push_to);
   return out;
 }
-function bars(rows){
+function bars(rows){      // one block per metric, a bar per evaluation; shares are drawn on 0-100%, counts (e.g. tokens) against the largest value
   const metrics = [...new Set(rows.flatMap(r => Object.keys(r.metrics)))].filter(m => !m.startsWith("decay"));
-  return `<div class="card">${metrics.map(m => `<p style="margin:14px 0 4px"><b>${m}</b></p><div class="bars">${rows.filter(r => r.metrics[m] != null).map((r,i) =>
-    `<span class="mute">${esc(r.id)}/${esc(r.label)}</span><div><div class="bar s${r.label==="base"?2:i%2}" style="width:${Math.min(100,r.metrics[m]*100)}%"></div></div><span>${pct(r.metrics[m])}</span>`).join("")}</div>`).join("")}</div>`;
+  const shown = rows.slice().sort((a, b) => (b.label === "base") - (a.label === "base"));
+  return `<div class="card">${metrics.map(m => {
+    const vals = shown.map(r => r.metrics[m]).filter(v => v != null), share = vals.every(v => v >= 0 && v <= 1), top = Math.max(...vals) || 1;
+    const fmt = v => share ? pct(v) : Math.round(v).toLocaleString();
+    return `<p style="margin:14px 0 4px"><b>${esc(m)}</b></p><div class="bars">${shown.filter(r => r.metrics[m] != null).map((r, i) =>
+      `<span class="mute">${esc(r.id ? r.id + "/" + r.label : r.label)}</span><div><div class="bar s${r.label === "base" ? 2 : i % 2}" style="width:${Math.min(100, (share ? r.metrics[m] : r.metrics[m] / top) * 100)}%"></div></div><span>${fmt(r.metrics[m])}</span>`).join("")}</div>`; }).join("")}</div>`;
 }
 function banner(msg){      // sticky status line with a small loader; banner(null) hides it
   let el = $("#banner");
@@ -152,13 +202,20 @@ function alertErr(title, msg){      // stays until closed
 }
 function downloadNotebook(name){
   if(!live){ toast("Demo mode. Start the UI with  python run.py ui  to download a notebook"); return; }
-  location.href = "/api/notebook/" + name;
+  const hf = repoOf(name, false); if(hf === null) return;
+  location.href = "/api/notebook/" + name + "?hf_repo=" + encodeURIComponent(hf);
+}
+function repoOf(name, smoke){      // the user's own repo; a smoke test saves nothing, so it needs none
+  const v = ($("#hfrepo")?.value || "").trim();
+  if(!smoke && !REPO_RE.test(v)){ alertErr("Enter your Hugging Face repo", "Use the form owner/name."); return null; }
+  return v;
 }
 async function run(name, smoke){
   if(!live){ toast("Demo mode. Start the UI with  python run.py ui  to run on Colab"); return; }
+  const hf_repo = repoOf(name, smoke); if(hf_repo === null) return;
   banner("Creating the Colab notebook connection… a Colab tab will open");
   let r;
-  try { r = await (await fetch("/api/run",{method:"POST",body:JSON.stringify({name,smoke})})).json(); }
+  try { r = await (await fetch("/api/run",{method:"POST",body:JSON.stringify({name,smoke,hf_repo})})).json(); }
   catch(e){ r = {error: "could not reach the LASER server: " + e}; }
   if(r.error){ banner(null); alertErr("Could not start the Colab run", r.error); return; }
   pollRuns(name);
@@ -186,7 +243,11 @@ async function pollRuns(name){
   else if(colabRuns.filter(r => r.state === "succeeded").length > before) boot();      // new results were copied into training_runs/
 }
 function runsPanel(){
-  if(!colabRuns.length) return '<div class="card mute">No Colab runs yet. Press Run on Colab.</div>';
+  const e = D.experiments.find(x => x.name === sel) || {};
+  const known = new Set(colabRuns.map(r => r.run_id));
+  const local = [...new Set((e.runs || []).map(r => r.id))].filter(id => !known.has(id));      // runs made from the command line
+  const localCards = local.map(id => `<div class="card" style="margin-bottom:10px"><b>${esc(id)}</b> <span class="tag">local</span>${runDetails(e, id)}</div>`).join("");
+  if(!colabRuns.length && !local.length) return '<div class="card mute">No runs yet. Press Run on Colab. Your runs appear here.</div>';
   const pill = {queued:"queued", connecting:"waiting for you in the browser", preparing:"setting up", running:"running", paused:"paused", fetching:"copying results", succeeded:"succeeded", failed:"failed"};
   const icon = {done:"✓", failed:"✗", running:'<span class="spin"></span>', pending:""};
   const pipeline = steps => (steps || []).map((x, k) => (k ? `<span class="runconn ${steps[k-1].status === "done" ? "done" : ""}">›</span>` : "") +
@@ -197,7 +258,7 @@ function runsPanel(){
     <p class="mute" style="font-size:13px;margin:4px 0">${Math.round((r.progress || 0) * 100)}% · ${esc(r.message || "")}${st.name ? " · stage " + st.index + "/" + st.total + " " + esc(st.name) + " (" + esc(st.phase) + ")" : ""}</p>
     <div class="runpipe">${pipeline(r.steps)}</div>
     ${r.error ? `<p class="runerr"><b>Error</b> in step ${r.error.cell} (${esc(r.error.step)})${r.error.stage ? ", stage " + esc(r.error.stage) : ""}: ${esc(r.error.message)}</p>` : ""}
-    ${r.tail && busy ? `<pre style="white-space:pre-wrap;margin-top:6px;font-size:12px">${esc(r.tail)}</pre>` : ""}</div>`; }).join("");
+    ${r.tail && busy ? `<pre style="white-space:pre-wrap;margin-top:6px;font-size:12px">${esc(r.tail)}</pre>` : ""}${runDetails(e, r.run_id)}</div>`; }).join("") + localCards;
 }
 let env = null;
 async function loadEnv(){ if(live){ env = await (await fetch("/api/env")).json(); render(); } }
@@ -218,6 +279,7 @@ function envView(){
 async function saveEnv(){
   const v = id => ($("#"+id)?.value || "");
   env = await (await fetch("/api/env",{method:"POST",body:JSON.stringify({hf_token:v("hf")})})).json();
+  D.hf_token_set = !!env.hf_token;      // the run buttons follow the saved token
   toast("saved"); render();
 }
 async function testHf(){
@@ -269,12 +331,16 @@ async function saveEdit(){
 }
 function newView(){
   const methods = Object.keys(D.registry.methods);
-  const code = `from laser import DatasetSpec, EvalSpec, Experiment, Stage, register_reward\n\n# optional: your own reward, algorithm or data cleanup goes in this file\n\ntrain = DatasetSpec(repo_id="${draft.dataset}", files="${draft.files}", format="${draft.format}")\n\nexperiment = Experiment(\n    name="${draft.name}",\n    base_model="${draft.model}",\n    stages=[\n${draft.stages.map((m,i)=>`        Stage("${m}${draft.stages.filter(x=>x===m).length>1?i+1:""}", "${m}", dataset=train),`).join("\n")}\n    ],\n    eval=EvalSpec(dataset=train, evaluator="reward_mean", params=dict(reward="math_exact")),\n)`;
-  return `<h2>New experiment</h2><p class="mute">Creates <code>experiments/${esc(draft.name)}/experiment.py</code>. Edit that file to tune stages, add a data cleanup, reward or algorithm.</p>
+  const code = `from laser import DatasetSpec, EvalSpec, Experiment, Stage\nfrom experiments.${draft.name}.eval.scoring import reward, to_record      # this experiment's row format and reward: edit eval/scoring.py\n\ntrain = DatasetSpec(repo_id="${draft.dataset}", files="${draft.files}", format=to_record)\n\nexperiment = Experiment(\n    name="${draft.name}",\n    description="${draft.description || "describe the experiment"}",\n    base_model="${draft.model}",\n    hf_repo="your-user/${draft.name}",\n    stages=[\n${draft.stages.map((m,i)=>`        Stage("${m}${draft.stages.filter(x=>x===m).length>1?i+1:""}", "${m}", dataset=train${m.startsWith("grpo")?", reward=reward":""}),`).join("\n")}\n    ],\n    eval=EvalSpec(dataset=train, evaluator="reward_mean", params=dict(reward=reward), max_new_tokens=256),      # token usage is always measured too\n)`;
+  return `<h2>New experiment</h2><p class="mute">Creates <code>experiments/${esc(draft.name)}/experiment.py</code> and <code>eval/scoring.py</code>. Edit them to tune stages, the row format, the reward or add metrics.</p>
   <div class="split" style="margin-top:12px"><div class="card"><label>Name</label><input id="f-name" value="${esc(draft.name)}" oninput="draft.name=this.value.replace(/[^a-z0-9_]/g,'');preview()">
+  <label>Description</label><input id="f-desc" value="${esc(draft.description)}" placeholder="the question this experiment answers" oninput="draft.description=this.value;preview()">
   <label>Base model (Hugging Face id)</label><input id="f-model" value="${esc(draft.model)}" oninput="draft.model=this.value;preview()">
   <label>Dataset (Hugging Face repo id)</label><input id="f-dataset" value="${esc(draft.dataset)}" oninput="draft.dataset=this.value;preview()">
   <label>Dataset file in the repo</label><input id="f-files" value="${esc(draft.files)}" oninput="draft.files=this.value;preview()">
+  <label>Prompt column (the model input)</label><input id="f-pcol" value="${esc(draft.prompt_col)}" oninput="draft.prompt_col=this.value.replace(/[^A-Za-z0-9_]/g,'');preview()">
+  <label>Answer column (the target the reward checks)</label><input id="f-acol" value="${esc(draft.answer_col)}" oninput="draft.answer_col=this.value.replace(/[^A-Za-z0-9_]/g,'');preview()">
+  <p class="mute" style="font-size:12px;margin:0">The row format and the reward are written into <code>eval/scoring.py</code>, yours to edit: laser ships no rewards.</p>
   <label>Stages, in order</label>${draft.stages.map((m,i)=>`<div class="row"><select onchange="draft.stages[${i}]=this.value;render()">${methods.map(x=>`<option ${x===m?"selected":""}>${x}</option>`).join("")}</select><button class="sec" onclick="draft.stages.splice(${i},1);render()">remove</button></div><p class="mute" style="font-size:12px;margin:0">${esc(D.registry.methods[m]?.description||"")}</p>`).join("")}
   <div class="row"><button class="sec" onclick="draft.stages.push('${methods[0]}');render()">+ stage</button></div>
   <div class="row" style="margin-top:16px"><button class="pri" onclick="create()">Create experiment</button></div></div>
@@ -283,7 +349,7 @@ function newView(){
 function preview(){ const keep = document.activeElement.id, pos = document.activeElement.selectionStart; render(); const el = $("#"+keep); if(el){ el.focus(); el.setSelectionRange(pos,pos); } }
 async function create(){
   if(!live){ toast("Demo mode. The equivalent: python run.py new "+draft.name+" --stages "+draft.stages.join(",")); return; }
-  const r = await (await fetch("/api/new",{method:"POST",body:JSON.stringify(draft)})).json();
+  const r = await (await fetch("/api/new",{method:"POST",body:JSON.stringify({...draft, description: draft.description || "describe the experiment"})})).json();
   toast(r.created ? "created " + r.created : r.error); if(r.created) boot();
 }
 const cmp = {exp:null, runs:null, metric:null};

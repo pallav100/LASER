@@ -17,7 +17,8 @@ from laser.paths import ROOT
 
 LASER_ZIP_PATH = "/content/laser_code.zip"
 EXPERIMENT_ZIP_PATH = "/content/experiment_code.zip"
-SKIP_DIRS = {"legacy", "inference_results", "dataset", "reference", "__pycache__"}
+SKIP_DIRS = {"inference_results", "dataset", "__pycache__"}
+SKIP_FILES = {"notebook.ipynb", "original_notebook.ipynb", "results.json"}      # the author's reference run: shown in the UI, not needed on the VM
 
 
 def _git(*args):
@@ -34,7 +35,7 @@ def manifest() -> dict:
 
 def _files(folder):
     return sorted(p for p in folder.rglob("*")
-                  if p.is_file() and not SKIP_DIRS & set(p.relative_to(folder).parts) and p.suffix not in (".pyc", ".bak") and p.name != ".DS_Store")
+                  if p.is_file() and not SKIP_DIRS & set(p.relative_to(folder).parts) and p.suffix not in (".pyc", ".bak") and p.name != ".DS_Store" and p.name not in SKIP_FILES)
 
 
 def laser_zip() -> bytes:

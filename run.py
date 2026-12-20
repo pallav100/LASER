@@ -7,7 +7,7 @@
     python run.py colab ifeval_lora_grpo                 run on Colab through the Colab MCP server (results land in training_runs/)
     python run.py run ifeval_lora_grpo                   what the notebook runs on the Colab VM (or locally, if you have the hardware)
     python run.py run ifeval_lora_grpo --smoke           tiny end-to-end check (a few records, a few steps)
-    python run.py run gsm8k_grpo --set grpo.steps=200 --set grpo.lr=5e-6 --run_id lr5e-6
+    python run.py run my_exp --set grpo.steps=200 --set grpo.lr=5e-6 --run_id lr5e-6
     python run.py compare ifeval_lora_grpo               table of every run and stage, with deltas and paired tests
     python run.py ui                                     the demo web UI at http://localhost:8000
 """
@@ -21,49 +21,85 @@ ROOT = Path(__file__).resolve().parent
 os.environ.setdefault("LASER_HOME", str(ROOT))      # the project folder laser reads experiments/ from and writes training_runs/ to
 sys.path.insert(0, str(ROOT))
 
-TEMPLATE = '''"""{name}: {description}
+TEMPLATE = '''"""__NAME__: __DESCRIPTION__
 
-Declare Hugging Face links and names, and tune the stages. You may also add a data cleanup (`clean=`),
-a new training algorithm (@register_method) or a reward (@register_reward) in this file.
+Declare Hugging Face links and names, and tune the stages. This experiment's own logic goes in eval/ (row format, reward, evaluators,
+metrics) and custom stage actions in a folder named for what they do (e.g. data_sampling/). See laser/README.md, "Experiment folder".
 """
-from laser import DatasetSpec, EvalSpec, Experiment, Stage, register_reward  # noqa: F401
+from laser import DatasetSpec, EvalSpec, Experiment, Stage
+from experiments.__NAME__.eval.scoring import reward, to_record      # this experiment's row format and reward: edit eval/scoring.py
 
-# @register_reward("my_reward")
-# def my_reward(record, response, **params):      # record: {{"prompt", "response", "meta"}}
-#     return 1.0 if "yes" in response.lower() else 0.0
-
-train = DatasetSpec(repo_id="{dataset}", files={files!r}, format="{fmt}")
+train = DatasetSpec(repo_id="__DATASET__", files=__FILES__, format=to_record)
 
 experiment = Experiment(
-    name="{name}",
-    description="{description}",
-    base_model="{model}",
-    hf_repo="your-user/{name}",    # every experiment has one Hugging Face repo: checkpoints, evaluations and sampled data are saved there (needs HF_TOKEN) and restored from it on a clean machine
+    name="__NAME__",
+    description="__DESCRIPTION__",
+    base_model="__MODEL__",
+    hf_repo="your-user/__NAME__",    # every experiment has one Hugging Face repo: checkpoints, evaluations and sampled data are saved there (needs HF_TOKEN) and restored from it on a clean machine
     stages=[
-{stages}
+__STAGES__
     ],
-    eval=EvalSpec(dataset=train, evaluator="reward_mean", params=dict(reward="{reward}"), max_new_tokens=256),
+    eval=EvalSpec(dataset=train, evaluator="reward_mean", params=dict(reward=reward), max_new_tokens=256),      # token usage is always measured too
 )
+'''
+SCORING = '''"""Scoring logic of __NAME__. laser ships no rewards: each experiment writes its own.
+Interfaces: laser/rewards/__init__.py (reward) and laser/evals/__init__.py (evaluators, metrics). Edit everything below for your task.
+"""
+import re
+
+PROMPT_COLUMN, ANSWER_COLUMN = "__PROMPT_COL__", "__ANSWER_COL__"
+
+
+def final_answer(text):
+    """The last number in a text, else its last line."""
+    nums = re.findall(r"-?\\d[\\d,]*(?:\\.\\d+)?", text)
+    lines = text.strip().splitlines()
+    return nums[-1].replace(",", "").rstrip(".") if nums else (lines[-1].strip() if lines else "")
+
+
+def to_record(row):
+    """One dataset row -> a laser record: prompt (model input), response (the SFT target), meta (what the reward checks)."""
+    answer = str(row[ANSWER_COLUMN])
+    return {"prompt": f"{row[PROMPT_COLUMN]}\\n", "response": answer, "meta": {"answer": final_answer(answer)}}
+
+
+def reward(record, response):
+    """1.0 if the response's final answer matches the record's, else 0.0. GRPO stages train against it; the eval scores with it."""
+    return float(final_answer(response) == record["meta"]["answer"])
+
+
+# An extra metric, measured in every evaluation: add it with EvalSpec(metrics=[avg_chars]).
+# def avg_chars(records, responses, ctx):          # ctx: label, n_tokens, max_new_tokens, summary
+#     return {"avg_chars": sum(map(len, responses)) / len(responses)}
 '''
 STAGE = '        Stage("{name}", "{method}", dataset=train{extra}),'
 
 
-def scaffold(name, stages, model, description, dataset="openai/gsm8k", files="main/train-00000-of-00001.parquet", fmt="gsm8k", reward="math_exact"):
+def _fill(template, **values):
+    for k, v in values.items():
+        template = template.replace(f"__{k.upper()}__", v)
+    return template
+
+
+def scaffold(name, stages, model, description, dataset="openai/gsm8k", files="main/train-00000-of-00001.parquet", prompt_col="question", answer_col="answer"):
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
         raise SystemExit("experiment name: lowercase letters, digits, underscores")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", model) or not re.fullmatch(r"[\w.-]+/[\w.-]+", dataset):
         raise SystemExit("model and dataset must be Hugging Face ids like owner/name")
+    if not all(re.fullmatch(r"\w+", c or "") for c in (prompt_col, answer_col)):
+        raise SystemExit("prompt and answer columns: the dataset's column names (letters, digits, underscores)")
     folder = ROOT / "experiments" / name
     if folder.exists():
         raise SystemExit(f"{folder} already exists")
     lines = []
     for i, m in enumerate(stages):
-        extra = f', reward="{reward}"' if m.startswith("grpo") else ""      # every GRPO flavour is trained against a reward
+        extra = ", reward=reward" if m.startswith("grpo") else ""      # every GRPO flavour is trained against the experiment's reward
         lines.append(STAGE.format(name=f"{m}{i + 1 if stages.count(m) > 1 else ''}", method=m, extra=extra))
     folder.mkdir(parents=True)
-    (folder / "experiment.py").write_text(TEMPLATE.format(
-        name=name, description=description, model=model, dataset=dataset, files=files, fmt=fmt,
-        reward=reward, stages="\n".join(lines)))
+    (folder / "eval").mkdir()
+    (folder / "eval" / "scoring.py").write_text(_fill(SCORING, name=name, prompt_col=prompt_col, answer_col=answer_col))
+    (folder / "experiment.py").write_text(_fill(TEMPLATE, name=name, description=description, model=model, dataset=dataset,
+                                                files=repr(files), stages="\n".join(lines)))
     return folder
 
 
@@ -77,7 +113,8 @@ def main():
     n.add_argument("--model", default="Qwen/Qwen2.5-0.5B", help="Hugging Face model id")
     n.add_argument("--dataset", default="openai/gsm8k", help="Hugging Face dataset repo id")
     n.add_argument("--files", default="main/train-00000-of-00001.parquet", help="file inside the dataset repo")
-    n.add_argument("--format", default="gsm8k", help="row formatter name (see `python run.py list`)")
+    n.add_argument("--prompt-column", default="question", help="dataset column with the model input (written into eval/scoring.py)")
+    n.add_argument("--answer-column", default="answer", help="dataset column with the target answer (written into eval/scoring.py)")
     n.add_argument("--description", default="describe the experiment")
     cli.add_commands(sub)      # run, list, compare: they live in the laser package
     k = sub.add_parser("colab", help="run an experiment on Google Colab")
@@ -88,7 +125,6 @@ def main():
     k.add_argument("--smoke", action="store_true")
     k.add_argument("--resume", metavar="RUN_ID", help="continue a failed run: reconnect, keep what is valid, refresh the code, go on")
     k.add_argument("--notebook-only", action="store_true", help="just write notebooks/<exp>_<run>.ipynb (and the two code zips to upload with it) to run by hand")
-    sub.add_parser("import-benchmarks", help="show the original run (benchmarks/*.json) as a run of ifeval_lora_grpo")
     u = sub.add_parser("ui")
     u.add_argument("--port", type=int, default=8000)
     args = ap.parse_args()
@@ -97,7 +133,7 @@ def main():
         from ui.server import serve
         return serve(args.port)
     if args.cmd == "new":
-        print("created", scaffold(args.name, args.stages.split(","), args.model, args.description, args.dataset, args.files, args.format))
+        print("created", scaffold(args.name, args.stages.split(","), args.model, args.description, args.dataset, args.files, args.prompt_column, args.answer_column))
         return
     if args.cmd == "colab":
         from laser_engine import colab
@@ -119,10 +155,6 @@ def main():
         if job["error"]:
             e = job["error"]
             print(f"ERROR in step {e['cell']} ({e['step']}), stage {e['stage']}: {e['message']}")
-        return
-    if args.cmd == "import-benchmarks":
-        from laser.legacy import import_benchmarks
-        print("imported", *import_benchmarks())
         return
     cli.dispatch(args)
 
