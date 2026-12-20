@@ -57,7 +57,6 @@ class Stage:
     metrics: list = field(default_factory=list)      # extra metrics for THIS stage only (names or functions)
     exclude_metrics: list = field(default_factory=list)   # metric names left out of this stage's results
     title: str = ""                   # shown in the notebook and UI, e.g. "GRPO + length penalty"; `name` stays the id (folders, Hugging Face paths, "train:<name>")
-    description: str = ""             # one line: why this stage is in the experiment (shown in the UI pipeline)
 
     def __post_init__(self):
         for label, v in (("start_from", self.start_from), ("push_to", self.push_to)):
