@@ -1,14 +1,10 @@
-# model checkpoints (weights and all files)
-experiments/ifeval_lora_grpo/legacy/model_checkpoints/
-
 # local tooling
 .mcp.json
 .idea/
 .claude/
 
-# framework runs: keep metrics and responses, ignore weights
-training_runs/**/checkpoint/
-training_runs/_ui_*.log
+# the runs of whoever uses this copy are local to them; the author's reference run ships in experiments/<name>/reference/
+training_runs/
 __pycache__/
 .DS_Store
 experiments/*/experiment.py.bak

@@ -5,7 +5,7 @@ Layout rules (every generated notebook follows them):
   1. TEXT cells carry all prose: the title and plan, section headings, what each step does, what each phase is. Code cells never print or comment prose.
   2. Every CODE cell has a text cell directly above it saying what it does.
   3. Sections, in order, each opened by a "## n. ..." text cell: set up, (quick check, hand-run only), the experiment, results.
-  4. A CODE cell is a few lines of plain Python calling laser (laser/remote.py for setup, runner.run_experiment for a phase). No embedded code, no comments.
+  4. A CODE cell is a few lines of plain Python calling laser (laser/utils.py for setup, runner.run_experiment for a phase). No embedded code, no comments.
   5. Cells that only move bytes or poll the kernel (code upload, tokens, progress checks, results transfer) are added by the session just before they are
      needed and removed right after, so the finished notebook holds only the layout above.
 """
@@ -40,8 +40,8 @@ for archive in ["__LASER_ZIP__", "__EXPERIMENT_ZIP__"]:
 sys.path.insert(0, "__ROOT__")
 for name in [m for m in sys.modules if m.split(".")[0] in ("laser", "experiments")]:
     del sys.modules[name]
-from laser import remote
-remote.show_code_version()'''
+from laser import utils
+utils.show_code_version()'''
 
 DESCRIPTIONS = {      # the text cell above each setup cell
     "unpack code": "Unpack the code of this run: the laser package and the experiment folder, built from the files on the machine that made this notebook. "
@@ -78,13 +78,13 @@ def _cap(name):
 def prepare_steps(experiment, exp, smoke, overrides) -> list:
     """[(name, code)] after the code is on the VM: configure laser, then fetch what the phases need so a missing token or dataset fails early."""
     args = f"{experiment!r}" + (f", overrides={list(overrides)!r}" if overrides else "") + (", smoke=True" if smoke else "")
-    steps = [("configure laser", f"from laser import remote\nexp = remote.configure({args})")]
+    steps = [("configure laser", f"from laser import utils\nexp = utils.configure({args})")]
     if exp.hf_repo and not smoke:
-        steps.append(("check Hugging Face repo", "from laser import remote\nremote.check_hf_repo(exp)"))
-    steps.append(("download base model", "from laser import remote\nremote.download_base_model(exp)"))
+        steps.append(("check Hugging Face repo", "from laser import utils\nremote.check_hf_repo(exp)"))
+    steps.append(("download base model", "from laser import utils\nremote.download_base_model(exp)"))
     if any(st.dataset for st in exp.stages):
-        steps.append(("download training data", "from laser import remote\nremote.download_training_data(exp)"))
-    steps.append(("download evaluation data", "from laser import remote\nremote.download_eval_data(exp)"))
+        steps.append(("download training data", "from laser import utils\nremote.download_training_data(exp)"))
+    steps.append(("download evaluation data", "from laser import utils\nremote.download_eval_data(exp)"))
     return steps
 
 
@@ -92,8 +92,8 @@ def run_code(experiment, run_id, smoke, overrides, token, background=False) -> s
     """What a phase executes: a few lines of plain Python. background=True (the Colab session) runs the same call on a thread of the kernel, so the kernel stays free to report progress."""
     kw = f"run_id={run_id!r}" + (f", overrides={list(overrides)!r}" if overrides else "") + (", smoke=True" if smoke else "") + f", stages=[{token!r}]"
     if background:
-        return (f"from laser import remote, runner\nexp = runner.load_experiment({experiment!r})\n"
-                f"remote.in_background({token!r}, runner.run_experiment, exp, {kw})\n")
+        return (f"from laser import utils, runner\nexp = runner.load_experiment({experiment!r})\n"
+                f"utils.in_background({token!r}, runner.run_experiment, exp, {kw})\n")
     return f"from laser import runner\nexp = runner.load_experiment({experiment!r})\nrunner.run_experiment(exp, {kw})\n"
 
 
@@ -147,10 +147,10 @@ def setup_steps(experiment, run_id, smoke=False, overrides=(), stages=None, toke
             bundle.EXPERIMENT_ZIP_PATH: base64.b64encode(bundle.experiment_zip(experiment)).decode()}
     steps = [("upload code", _fill(UPLOAD_ZIPS, ZIPS=json.dumps(zips))),
              ("unpack code", _fill(UNPACK, ROOT=ROOT_VM, LASER_ZIP=bundle.LASER_ZIP_PATH, EXPERIMENT_ZIP=bundle.EXPERIMENT_ZIP_PATH)),
-             ("check GPU", "from laser import remote\nremote.check_gpu(" + ("allow_cpu=True" if smoke else "") + ")"),
-             ("install dependencies", "from laser import remote\nremote.install_dependencies()")]
+             ("check GPU", "from laser import utils\nremote.check_gpu(" + ("allow_cpu=True" if smoke else "") + ")"),
+             ("install dependencies", "from laser import utils\nremote.install_dependencies()")]
     if exp.requirements:      # the packages the experiment's own code needs
-        steps.append(("install requirements", f"from laser import remote\nremote.install_requirements({list(exp.requirements)!r})"))
+        steps.append(("install requirements", f"from laser import utils\nremote.install_requirements({list(exp.requirements)!r})"))
     if token:
         steps.append(("set tokens", _fill(TOKEN, TOKENS=json.dumps({"HF_TOKEN": token}))))
     return steps + prepare_steps(experiment, exp, smoke, overrides)
@@ -191,17 +191,17 @@ def layout(experiment, run_id, smoke=False, overrides=(), stages=None, token=Non
         text(f"**{_cap(p['name'])}.** " + "; ".join(l for l in p["lines"] if not l.startswith("parameters:")))
         if session:
             out.append({"kind": "phase", "name": p["name"], "code": run_code(experiment, run_id, smoke, overrides, p["token"], background=True),
-                        "poll": f"from laser import remote\nremote.status({p['token']!r})"})
+                        "poll": f"from laser import utils\nremote.status({p['token']!r})"})
         else:
             out.append({"kind": "cell", "name": p["name"], "code": run_code(experiment, run_id, smoke, overrides, p["token"])})
     section("Results")
     text("**Metrics and training curves.** The metrics of every model side by side, then reward, response length and truncation during training.")
     out.append({"kind": "cell", "name": "show results",
-                "code": f"from laser import remote\nfrom laser.compare import comparison_table\nprint(comparison_table({experiment!r}, [{run_id!r}]))\n"
-                        f"remote.show_curves({experiment!r}, {run_id!r}, {[s.name for s in exp.stages]!r})"})
+                "code": f"from laser import utils\nfrom laser.compare import comparison_table\nprint(comparison_table({experiment!r}, [{run_id!r}]))\n"
+                        f"utils.show_curves({experiment!r}, {run_id!r}, {[s.name for s in exp.stages]!r})"})
     if not session:
         text("**Download.** A zip of the metrics, responses and histories (not the model weights).")
-        out.append({"kind": "cell", "name": "download results", "code": f"from laser import remote\nremote.download_results({experiment!r}, {run_id!r})"})
+        out.append({"kind": "cell", "name": "download results", "code": f"from laser import utils\nremote.download_results({experiment!r}, {run_id!r})"})
     return out
 
 
@@ -210,11 +210,11 @@ def state_code() -> str:
 
 
 def pack_code(experiment, run_id) -> str:
-    return f"from laser import remote\nremote.pack_results({experiment!r}, {run_id!r})"
+    return f"from laser import utils\nremote.pack_results({experiment!r}, {run_id!r})"
 
 
 def chunk_code() -> str:
-    return "from laser import remote\nremote.next_chunk()"
+    return "from laser import utils\nremote.next_chunk()"
 
 
 def _cell(kind, text):
