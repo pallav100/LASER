@@ -1,0 +1,29 @@
+{
+  "base": {
+    "prompt_acc_strict": 0.2199630314232902,
+    "instruction_acc_strict": 0.31894484412470026,
+    "prompt_acc_loose": 0.24029574861367836,
+    "instruction_acc_loose": 0.3381294964028777,
+    "decay_1_kinds_strict": 0.3269230769230769,
+    "decay_2_kinds_strict": 0.09340659340659341,
+    "decay_3_kinds_strict": 0.0
+  },
+  "lora": {
+    "prompt_acc_strict": 0.3567467652495379,
+    "instruction_acc_strict": 0.48201438848920863,
+    "prompt_acc_loose": 0.39371534195933455,
+    "instruction_acc_loose": 0.5203836930455635,
+    "decay_1_kinds_strict": 0.5,
+    "decay_2_kinds_strict": 0.18681318681318682,
+    "decay_3_kinds_strict": 0.06382978723404255
+  },
+  "grpo": {
+    "prompt_acc_strict": 0.39371534195933455,
+    "instruction_acc_strict": 0.5251798561151079,
+    "prompt_acc_loose": 0.4565619223659889,
+    "instruction_acc_loose": 0.5743405275779376,
+    "decay_1_kinds_strict": 0.5192307692307693,
+    "decay_2_kinds_strict": 0.23626373626373626,
+    "decay_3_kinds_strict": 0.1702127659574468
+  }
+}

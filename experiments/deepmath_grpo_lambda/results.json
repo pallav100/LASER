@@ -1,0 +1,18 @@
+{
+  "lp": {
+    "reward_mean": 0.808,
+    "accuracy": 0.808,
+    "acc_math500": 0.808,
+    "avg_tokens": 1529.036,
+    "truncation_rate": 0.076,
+    "tokens_math500": 1529.036
+  },
+  "base": {
+    "reward_mean": 0.562,
+    "accuracy": 0.562,
+    "acc_math500": 0.562,
+    "avg_tokens": 3170.342,
+    "truncation_rate": 0.436,
+    "tokens_math500": 3170.342
+  }
+}
