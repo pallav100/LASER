@@ -150,10 +150,11 @@ IFEval, 541 prompts, greedy decoding, max 2048 new tokens. All values in %.
 
 ## 7. Reproduce
 
+- **Reference run:** `reference/results.json` holds the published metrics and `reference/notebook.ipynb` the notebook of the author's run. The UI shows both. They used the author's Hugging Face repo, so they are not re-runnable. To reproduce, run on Colab with your own repo: `--set hf_repo=<your-user>/<name>`.
 - **Colab, from the UI:** press **Run on Colab** for `ifeval_lora_grpo`, or `python run.py colab ifeval_lora_grpo`. A free T4 is enough.
 - **Hand-run notebook:** `python run.py colab ifeval_lora_grpo --notebook-only --run_id run1`, then follow the steps in `laser/README.md`.
 - **Own GPU:** `python run.py run ifeval_lora_grpo` (add `--smoke` for a quick check).
-- **Experiment files** (this folder): `experiment.py` (stages and evaluation), `regex_evaluator` (the IFEval scorer), `v1_notebook.ipynb` (the shipped notebook of the original run).
+- **Experiment files** (this folder): `experiment.py` (stages and evaluation), `regex_evaluator` (the IFEval scorer), `reference/` (the notebook of the original run, `notebook.ipynb`, and its published metrics, `results.json`).
 - **Results:** `python run.py compare ifeval_lora_grpo` prints every run and stage with paired tests. Runs are stored in `training_runs/ifeval_lora_grpo/<run_id>/`.
 
 ## 8. References

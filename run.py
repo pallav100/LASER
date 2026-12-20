@@ -38,7 +38,7 @@ experiment = Experiment(
     name="{name}",
     description="{description}",
     base_model="{model}",
-    hf_repo="",                    # "owner/name": every trained checkpoint and evaluation is saved there (needs HF_TOKEN); "" keeps results local
+    hf_repo="your-user/{name}",    # every experiment has one Hugging Face repo: checkpoints, evaluations and sampled data are saved there (needs HF_TOKEN) and restored from it on a clean machine
     stages=[
 {stages}
     ],
@@ -58,7 +58,7 @@ def scaffold(name, stages, model, description, dataset="openai/gsm8k", files="ma
         raise SystemExit(f"{folder} already exists")
     lines = []
     for i, m in enumerate(stages):
-        extra = f', reward="{reward}"' if m == "grpo" else ""
+        extra = f', reward="{reward}"' if m.startswith("grpo") else ""      # every GRPO flavour is trained against a reward
         lines.append(STAGE.format(name=f"{m}{i + 1 if stages.count(m) > 1 else ''}", method=m, extra=extra))
     folder.mkdir(parents=True)
     (folder / "experiment.py").write_text(TEMPLATE.format(

@@ -11,6 +11,7 @@ from datetime import datetime
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 ROOT = Path(__file__).resolve().parent.parent
 PORT = 8000
@@ -22,13 +23,16 @@ def _name(o):
 
 def overview():
     from laser import compare, runner
-    from laser.registry import EVALUATORS, METHODS, REWARDS
+    from laser.registry import EVALUATORS, FORMATTERS, METHODS, REWARDS
+    from laser_engine import credentials
     experiments = []
     for name in runner.list_experiments():
         try:
             exp = json.loads(json.dumps(asdict(runner.load_experiment(name)), default=_name))
         except Exception as e:  # one broken experiment file should not hide the others
             exp = {"name": name, "description": f"failed to load: {e}", "stages": [], "tags": [], "base_model": "?"}
+        exp["reference"] = _reference(name)
+        exp["user_hf_repo"] = _saved_repo(name)
         exp["runs"] = [{"id": rid, "label": lab, "metrics": ms} for rid, lab, ms in compare.load_rows(name)]
         exp["run_configs"] = {}
         for rid in compare.list_runs(name):      # what each run changed: --set overrides and the stage parameters it used
@@ -39,7 +43,27 @@ def overview():
     methods = {n: {"description": METHODS.meta[n].get("description", ""), "defaults": METHODS.meta[n].get("defaults", {})}
                for n in METHODS.names()}
     return {"experiments": experiments,
-            "registry": {"methods": methods, "rewards": REWARDS.names(), "evaluators": EVALUATORS.names()}}
+            "registry": {"methods": methods, "rewards": REWARDS.names(), "evaluators": EVALUATORS.names(), "formatters": FORMATTERS.names()},
+            "hf_token_set": bool(credentials.get("hf_token"))}
+
+
+def _repo_override(hf_repo):
+    """The user's own Hugging Face repo for a run, as the override `hf_repo=<owner/name>` ("" = the experiment's own repo)."""
+    return [f"hf_repo={hf_repo.strip()}"] if hf_repo and hf_repo.strip() else []
+
+
+def _saved_repo(name):
+    from laser_engine import credentials
+    return credentials.repo(name)
+
+
+def _reference(name):
+    """The author's successful run, shipped with the experiment in experiments/<name>/reference/: results.json (metrics per stage) and notebook.ipynb."""
+    d = ROOT / "experiments" / name / "reference"
+    f = d / "results.json"
+    if not f.exists():
+        return None
+    return {"results": json.loads(f.read_text()), "notebook": (d / "notebook.ipynb").exists()}
 
 
 def _validate(source, name):
@@ -80,7 +104,8 @@ class Handler(BaseHTTPRequestHandler):
             ok = f.parent.parent == ROOT / "experiments" and f.exists()
             return self._send(200 if ok else 404, {"source": f.read_text()} if ok else {"error": "not found"})
         if self.path.startswith("/api/notebook/"):      # the experiment as a notebook to run anywhere: the notebook plus the two code zips it asks you to upload
-            name = self.path[len("/api/notebook/"):].split("?")[0]
+            name, _, query = self.path[len("/api/notebook/"):].partition("?")
+            hf_repo = parse_qs(query).get("hf_repo", [""])[0]
             if name not in {p.parent.name for p in (ROOT / "experiments").glob("*/experiment.py")}:
                 return self._send(404, {"error": f"unknown experiment {name}"})
             try:
@@ -88,12 +113,18 @@ class Handler(BaseHTTPRequestHandler):
                 run_id = datetime.now().strftime("%Y%m%dT%H%M%S") + "_notebook"
                 buf = io.BytesIO()
                 with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                    z.writestr(f"{name}/{name}_{run_id}.ipynb", json.dumps(notebook.build(name, run_id), indent=1))
+                    z.writestr(f"{name}/{name}_{run_id}.ipynb", json.dumps(notebook.build(name, run_id, overrides=_repo_override(hf_repo)), indent=1))
                     z.writestr(f"{name}/laser_code.zip", bundle.laser_zip(), zipfile.ZIP_STORED)
                     z.writestr(f"{name}/experiment_code.zip", bundle.experiment_zip(name), zipfile.ZIP_STORED)
             except Exception as e:  # noqa: BLE001
                 return self._send(500, {"error": f"{type(e).__name__}: {e}"})
             return self._send(200, buf.getvalue(), "application/zip", {"Content-Disposition": f'attachment; filename="{name}_notebook.zip"'})
+        if self.path.startswith("/api/reference/"):      # the notebook of the author's run, shipped in the experiment folder
+            name = self.path[len("/api/reference/"):].split("?")[0]
+            f = ROOT / "experiments" / name / "reference" / "notebook.ipynb"
+            if f.parent.parent.parent != ROOT / "experiments" or not f.exists():
+                return self._send(404, {"error": f"no reference notebook for {name}"})
+            return self._send(200, f.read_bytes(), "application/x-ipynb+json", {"Content-Disposition": f'attachment; filename="{name}_reference.ipynb"'})
         if self.path == "/api/env":
             from laser_engine import credentials
             return self._send(200, credentials.status())
@@ -109,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
                 sys.path.insert(0, str(ROOT))
                 from run import scaffold
                 folder = scaffold(body["name"], body["stages"], body["model"], body.get("description", "describe the experiment"),
-                                  body.get("dataset", "openai/gsm8k"), body.get("files", "main/train-00000-of-00001.parquet"), body.get("format", "gsm8k"))
+                                  body.get("dataset", "openai/gsm8k"), body.get("files", "main/train-00000-of-00001.parquet"), body.get("format", "gsm8k"), body.get("reward", "math_exact"))
                 return self._send(200, {"created": str(folder.relative_to(ROOT))})
             if self.path == "/api/save":     # edit experiments/<name>/experiment.py; the old file is kept as experiment.py.bak
                 name = body["name"]
@@ -126,8 +157,19 @@ class Handler(BaseHTTPRequestHandler):
                 name = body["name"]
                 if name not in {p.parent.name for p in (ROOT / "experiments").glob("*/experiment.py")}:
                     return self._send(400, {"error": f"unknown experiment {name}"})
-                from laser_engine import colab
-                return self._send(200, colab.start(name, bool(body.get("smoke"))))
+                from laser_engine import colab, credentials
+                if not body.get("smoke") and not credentials.get("hf_token"):
+                    return self._send(400, {"error": "save a Hugging Face write token under Configure env first: the run saves its checkpoints and results to your repo"})
+                if not body.get("smoke") and not (body.get("hf_repo") or _saved_repo(name)):
+                    return self._send(400, {"error": "enter your Hugging Face repo (owner/name) first"})
+                return self._send(200, colab.start(name, bool(body.get("smoke")), _repo_override(body.get("hf_repo") or _saved_repo(name))))
+            if self.path == "/api/hf-repo":      # remember the user's own repo for an experiment, on this machine
+                import re
+                if not re.match(r"^[\w.-]+/[\w.-]+$", body.get("hf_repo", "")):
+                    return self._send(400, {"error": "a Hugging Face repo is owner/name"})
+                from laser_engine import credentials
+                credentials.save_repo(body["name"], body["hf_repo"])
+                return self._send(200, {"saved": body["hf_repo"]})
             if self.path == "/api/env":      # save tokens; empty fields keep their stored value
                 from laser_engine import credentials
                 fields = {"hf_token": body.get("hf_token", "")}

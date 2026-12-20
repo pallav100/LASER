@@ -24,7 +24,7 @@ from .inference import generate
 from .models import free_gpu, log, resolve_model
 from .paths import EXPERIMENTS_DIR, RUNS_DIR
 from .registry import EVALUATORS, METHODS, METRICS, REWARDS
-from .spec import EvalResult, Experiment, ref_name
+from .spec import HF_ID, EvalResult, Experiment, ref_name
 
 
 def list_experiments() -> list[str]:
@@ -66,6 +66,11 @@ def apply_overrides(exp: Experiment, overrides: list[str], smoke: bool):
         exp.eval.max_new_tokens = min(exp.eval.max_new_tokens, 32)
     for item in overrides:
         key, value = item.split("=", 1)
+        if key == "hf_repo":      # --set hf_repo=<user>/<name>: save to (and restore from) your own repo
+            if not HF_ID.match(value):
+                raise SystemExit(f"--set {item}: a Hugging Face repo is 'owner/name'")
+            exp.hf_repo = value
+            continue
         target, param = key.split(".", 1)
         if target == "eval":
             setattr(exp.eval, param, _coerce(value))
@@ -160,11 +165,40 @@ def _save_eval(exp, run_dir, label, path, smoke):
     hub.push(exp.hf_repo, run_dir / "benchmark_summary.json", "benchmark_summary.json")
 
 
+def _restore_eval(exp, run_dir, label, path):
+    """The evaluation of `label` is already in the experiment's Hugging Face repo: take it instead of generating it again."""
+    out = run_dir / "benchmarks" / label
+    src = path or f"{label}/eval"
+    if (out / "metrics.json").exists() or not hub.has(exp.hf_repo, f"{src}/metrics.json"):
+        return
+    hub.pull(exp.hf_repo, src, out)
+    (out / ".saved_to_hf").write_text(src)
+
+
+def _restore_result(exp, run_dir, st):
+    """The stage was trained already and its checkpoint is in the repo: take the training record, so the stage counts as done (the weights come later, only if needed)."""
+    done = run_dir / "stages" / st.name / "result.json"
+    src = f"{st.checkpoint_path or st.name + '/checkpoint'}/train_result.json"
+    if done.exists() or not hub.has(exp.hf_repo, src):
+        return False
+    hub.pull(exp.hf_repo, src, done)
+    (done.parent / ".saved_to_hf").write_text(src)
+    return True
+
+
+def _restore_checkpoint(exp, run_dir, st):
+    ckpt = run_dir / "stages" / st.name / "checkpoint"
+    if not ckpt.exists():
+        hub.pull(exp.hf_repo, st.checkpoint_path or f"{st.name}/checkpoint", ckpt, skip=("train_result.json",))
+
+
 def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stages=None, skip_eval=False) -> Path:
     overrides = list(overrides)
     apply_overrides(exp, overrides, smoke)
+    if os.environ.get("LASER_HF_REPO"):
+        exp.hf_repo = os.environ["LASER_HF_REPO"]      # save to your own repo instead of the one the experiment ships with
     if exp.hf_repo:
-        os.environ.setdefault("HF_REPO", exp.hf_repo)      # read by hooks, e.g. the pre-filter's cache
+        os.environ["HF_REPO"] = exp.hf_repo      # read by hooks, e.g. the pre-filter's cache (HF_SAVE=1: this run may write to it)
     run_id = run_id or datetime.now().strftime("%Y%m%dT%H%M%S") + ("_smoke" if smoke else "")
     run_dir = RUNS_DIR / exp.name / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -173,13 +207,18 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
     summary = json.loads(sfile.read_text()) if sfile.exists() else {}
     log(f"run {exp.name}/{run_id}")
     train, evaluate = select_phases(exp, stages)
+    restore = bool(exp.hf_repo) and not smoke and all(o.startswith("hf_repo=") for o in overrides)      # the repo holds the published run: a run with changed parameters must not take its results
     save = bool(exp.hf_repo) and not smoke
+    remote = {}                           # stages whose weights are in the repo, not yet downloaded
     if save:
-        hub.prepare(exp.hf_repo)      # a missing token or an unwritable repo stops the run now, not after hours of training
+        save = hub.prepare(exp.hf_repo)      # no write access: results are still restored from the repo, and saved only locally
+    os.environ["HF_SAVE"] = "1" if save else "0"
 
     base = resolve_model(exp.base_model)
     eval_records = None if skip_eval else datasets.build_eval_records(exp.eval.dataset)
     if eval_records is not None and exp.eval.before_training and evaluate("base"):
+        if restore:
+            _restore_eval(exp, run_dir, "base", exp.eval.base_path)
         _evaluate(exp, "base", base, run_dir, eval_records, summary)
         sfile.write_text(json.dumps(summary, indent=2))
         _save_eval(exp, run_dir, "base", exp.eval.base_path, smoke)
@@ -188,14 +227,19 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
     for st in exp.stages:
         start = st.start_from or previous
         ckpt = run_dir / "stages" / st.name / "checkpoint"
+        done = ckpt.parent / "result.json"
         if train(st.name):
-            if "/" in start and start not in checkpoints:      # a Hugging Face checkpoint link, e.g. a LoRA model trained earlier
-                checkpoints[start] = resolve_model(start)
-            if start not in checkpoints:
-                raise SystemExit(f"stage '{st.name}' starts from '{start}', which has not run (order matters)")
+            if restore and not done.exists() and not ckpt.exists() and _restore_result(exp, run_dir, st):
+                remote[st.name] = st
+            if not done.exists():       # it will train, so its start model has to be on disk
+                if start in remote:
+                    _restore_checkpoint(exp, run_dir, remote.pop(start))
+                if "/" in start and start not in checkpoints:      # a Hugging Face checkpoint link, e.g. a LoRA model trained earlier
+                    checkpoints[start] = resolve_model(start)
+                if start not in checkpoints:
+                    raise SystemExit(f"stage '{st.name}' starts from '{start}', which has not run (order matters)")
         checkpoints[st.name], previous = str(ckpt), st.name
         if train(st.name):
-            done = ckpt.parent / "result.json"
             if done.exists():
                 log(f"stage '{st.name}' already done, skipping")
             else:
@@ -222,7 +266,7 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
                 done.write_text(json.dumps(result, indent=2, default=str))
                 if st.after:
                     st.after({**info, "checkpoint": str(ckpt), "result": result})
-            if save and ckpt.exists():
+            if save and ckpt.exists() and not (ckpt.parent / ".saved_to_hf").exists():
                 path = st.checkpoint_path or f"{st.name}/checkpoint"
                 hub.push(exp.hf_repo, ckpt, path, marker=ckpt.parent / ".saved_to_hf")
                 hub.push(exp.hf_repo, ckpt.parent / "result.json", f"{path}/train_result.json")
@@ -230,6 +274,12 @@ def run_experiment(exp: Experiment, run_id=None, overrides=(), smoke=False, stag
                 push_checkpoint(ckpt, st.push_to)
                 (ckpt.parent / "pushed.json").write_text(json.dumps({"repo": st.push_to}))
         if eval_records is not None and st.eval and evaluate(st.name):
+            if restore:
+                _restore_eval(exp, run_dir, st.name, st.eval_path)
+            if restore and not ckpt.exists() and not (run_dir / "benchmarks" / st.name / "metrics.json").exists() \
+                    and hub.has(exp.hf_repo, f"{st.checkpoint_path or st.name + '/checkpoint'}/config.json"):
+                remote.pop(st.name, None)      # the weights are needed now: score the published checkpoint
+                _restore_checkpoint(exp, run_dir, st)
             _evaluate(exp, st.name, ckpt, run_dir, eval_records, summary, st.metrics, st.exclude_metrics)
             sfile.write_text(json.dumps(summary, indent=2))
             _save_eval(exp, run_dir, st.name, st.eval_path, smoke)

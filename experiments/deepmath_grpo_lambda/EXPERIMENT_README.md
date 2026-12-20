@@ -189,10 +189,11 @@ Reward is the raw 0/1 accuracy on the training batch; "Shaped" is after the leng
 
 ## 7. Reproduce
 
+- **Reference run:** `reference/results.json` holds the published metrics and `reference/notebook.ipynb` the notebook of the reference run (generated from this experiment's setup). The UI shows both. They used the author's Hugging Face repo, so they are not re-runnable. To reproduce, run on Colab with your own repo: `--set hf_repo=<your-user>/<name>`.
 - **Hand-run notebook:** `python run.py colab deepmath_grpo_lambda --notebook-only --run_id run1` writes `notebooks/deepmath_grpo_lambda_run1.ipynb` and `notebooks/deepmath_grpo_lambda_run1_upload/{laser_code.zip,experiment_code.zip}`. Upload the notebook to Colab, choose an A100, upload the two zips to `/content`, run the cells.
 - **UI / Colab session:** `python run.py colab deepmath_grpo_lambda`, or press **Run on Colab** in the UI. The session builds both zips from your local files.
 - **Experiment files** (this folder): `experiment.py` (definition), `length_rewards.py` (reward shapings), `training_pre_filter.py` (prompt screening), `eval/math_verify.py` (answer checking and prompt formats), `eval/token_stats.py` (length metrics).
-- **Artifacts:** checkpoints, adapters and evaluations are saved to the Hugging Face repo set in `experiment.py` (`laser/hub.py`).
+- **Artifacts:** checkpoints, evaluations and the sampled pre-filter data are saved to your Hugging Face repo (`--set hf_repo=...`, or the field in the UI). The pre-filter restores the author's public screening when your repo has none.
 - **Cost:** about 84 min of training per 40-step arm, plus about 10 min of evaluation per model, on one A100.
 
 ## 8. References
